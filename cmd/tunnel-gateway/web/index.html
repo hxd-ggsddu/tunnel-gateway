@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>隧道网关</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <noscript>请开启 JavaScript 后使用管理页面。</noscript>
+  <header id="header" hidden>
+    <a href="#title" class="skip">跳至主要内容</a>
+    <div class="wrap head">
+      <div class="brand"><img src="/logo.svg" alt="" width="36" height="36">隧道网关</div>
+      <nav aria-label="管理">
+        <button data-page="tunnels"><span data-icon="route"></span>隧道管理</button>
+        <button data-page="servers"><span data-icon="server"></span>SSH 服务器</button>
+        <button data-page="help"><span data-icon="book"></span>使用说明</button>
+      </nav>
+      <div class="user"><span class="avatar" data-icon="user"></span><b id="user"></b><button class="icon" id="logout" aria-label="退出登录"><span data-icon="logout"></span></button></div>
+    </div>
+  </header>
+  <main>
+   <p id="boot" role="status">正在连接网关…</p>
+   <section id="gate" hidden>
+    <div class="login">
+     <div class="cover">
+      <div class="brand"><img src="/logo.svg" alt="" width="40" height="40">隧道网关</div>
+      <div class="cover-copy"><strong>从一个入口，<br>连接多台服务器。</strong><p>在这里管理 SSH 连接与内网转发。</p></div>
+      <img class="art" src="/network.svg" width="620" height="360" alt="">
+      <div class="cover-foot"><span data-icon="lock"></span> HTTPS 管理连接 <span id="ver"></span></div>
+     </div>
+     <section class="auth">
+      <div class="mark" data-icon="key"></div>
+      <h1 id="auth-title" tabindex="-1">登录网关</h1>
+      <p id="auth-note"></p>
+      <form id="account">
+       <div id="code-box">
+        <label for="code">初始化码</label>
+        <input id="code" type="password" placeholder="安装输出中 #setup= 后的内容" autocomplete="one-time-code">
+       </div>
+       <label for="name">管理员账号</label>
+       <input id="name" name="username" autocomplete="username" placeholder="输入账号" minlength="3" maxlength="32" required>
+       <label for="pass">密码</label>
+       <div class="passbox"><input id="pass" name="password" type="password" autocomplete="current-password" placeholder="输入密码" required><button type="button" class="icon" id="reveal" aria-label="显示密码" aria-pressed="false"><span data-icon="eye"></span></button></div>
+       <div id="again-box"><label for="again">确认密码</label><input id="again" type="password" autocomplete="new-password" placeholder="再输入一次密码"></div>
+       <p class="error" id="auth-error" role="alert"></p>
+       <button class="primary wide" type="submit"><span id="auth-submit">登录</span><span data-icon="arrow"></span></button>
+      </form>
+      <p class="hint" id="auth-help"></p>
+     </section>
+    </div>
+   </section>
+   <div class="wrap" id="console" hidden>
+     <section class="banner">
+       <div>
+        <div class="eyebrow"><i class="led"></i><span id="live">网关在线</span><code id="address"></code></div>
+        <h1 id="title" tabindex="-1">隧道管理</h1>
+        <dl id="metrics"></dl>
+       </div>
+     </section>
+     <p id="offline" class="error" role="alert"></p>
+     <section class="panel" id="listing">
+       <div class="toolbar">
+        <h2 id="list-title">转发列表</h2>
+        <search>
+         <label class="sr" for="search">搜索名称、地址或端口</label>
+         <span data-icon="search"></span><input id="search" type="search" placeholder="搜索名称、地址或端口">
+        </search>
+        <label class="sr" for="filter">按状态筛选</label>
+        <select id="filter"><option value="">全部状态</option><option value="ready">运行中</option><option value="retry">重试中</option><option value="error">异常</option><option value="connecting">连接中</option><option value="stopped">已停止</option></select>
+        <button id="refresh" class="plain icon" aria-label="刷新列表"><span data-icon="refresh"></span></button>
+        <button type="button" id="batch-open" class="plain" hidden><span data-icon="batch"></span>批量映射</button>
+        <button id="add" class="primary"><span data-icon="plus"></span><span id="add-label">新增隧道</span></button>
+       </div>
+       <div class="table-wrap" tabindex="0" role="region" aria-labelledby="list-title">
+        <table id="table"><caption class="sr" id="caption">隧道转发列表</caption><thead id="thead"></thead><tbody id="rows"></tbody></table>
+       </div>
+       <section id="empty" hidden><div id="empty-icon"></div><h3></h3><p></p><button class="plain" id="first"></button></section>
+       <footer><span id="count"></span><span id="updated"></span></footer>
+     </section>
+     <section class="panel guide" id="help" hidden>
+      <h2>从配置到访问</h2>
+      <ol>
+       <li><strong>添加 SSH 服务器</strong><p>进入「SSH 服务器」，填写地址、登录账号和凭据。读取主机指纹后，与服务器管理员提供的 SHA256 指纹核对。保存后点击「测试」，确认 SSH 登录成功。</p></li>
+       <li><strong>选择入口和目标</strong><p>「网关 IP」是其他电脑要连接的 Linux 内网地址。「目标主机」由 SSH 服务器访问。目标服务在 SSH 服务器本机时，可用服务所监听的本机地址。访问另一台内网机器时，使用它的内网 IP 或域名。</p></li>
+       <li><strong>限定来源并保存</strong><p>默认仅允许当前电脑的来源 IP。多人使用时，填写可信内网网段或多个 IP，用逗号分隔。隧道运行后，由其他电脑连接网关，仍需使用目标服务自己的账号和密码。</p></li>
+      </ol>
+      <details open><summary>什么时候用整机同端口？</summary><p>例如网关是 10.80.0.20，目标是 10.81.0.11。用另一台授权电脑连接 10.80.0.20:3306 或 :6379 时，分别到达目标的 3306、6379。新开放的 TCP 服务也可按原端口使用。每个网关 IP 只能配置一个整机目标。此模式要求 Linux 已启用网关路由组件，且在其他电脑上验证。</p><p>整机会覆盖允许来源对该 IP 下所有未保留 TCP 端口的访问。请仅为可信设备授权，并确保 SSH 账号可转发的目标范围符合预期。22、管理端口、18081、检测到的本机 TCP 服务以及手动保留端口不参与映射。在 Linux 上新增服务前请先手动保留它的端口。</p></details>
+      <details><summary>什么时候用单端口映射？</summary><p>只需共享指定服务或多台主机端口相同时，选择「单端口映射」。可把网关 33306 转发到目标 3306。同一 IP 已用于整机模式时，先把 33306 加入整机隧道的「额外保留端口」并保存，再新建单端口映射。</p></details>
+      <details><summary>怎样一次添加多台主机的指定端口？</summary><p>保存 SSH 服务器后，进入「隧道管理 → 批量映射」。每行粘贴一个网关入口和一个目标地址，例如 <code>10.80.0.20:13306 10.81.0.11:3306</code>。左列也可只填端口，此时请先选择网关 IP。填入实际授权电脑的 IP，点击「检查映射」，核对后再保存。每条映射都能单独编辑、启停和删除。</p><p>管理地址为 127.0.0.1 时，业务入口仍可使用网关内网 IP。网关只需能登录 SSH 服务器，目标主机的指定 TCP 端口必须从 SSH 服务器可达，并且 SSH 账号有转发权限。</p></details>
+      <details><summary>页面显示运行中，业务仍然连接失败</summary><p>运行中表示 SSH 与入口已就绪，目标服务会在客户端连接时按需访问。检查来源网段、主机防火墙、目标服务监听地址和 SSH 转发权限。SSH 只加密网关到 SSH 服务器这一段，敏感业务应启用端到端 TLS。原有连接在 SSH 断开后需要客户端重新建立。</p></details>
+     </section>
+     <div class="footline"><span data-icon="lock"></span>管理连接使用 HTTPS<span id="version"></span></div>
+   </div>
+  </main>
+
+  <dialog id="server" aria-labelledby="server-title">
+   <form id="server-form">
+    <div class="dialog-top"><div class="mark" data-icon="server"></div><h1 id="server-title">新增 SSH 服务器</h1><button type="button" class="icon" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
+    <div class="fields">
+     <div class="full"><label for="s-name">服务器名称</label><input id="s-name" name="name" autofocus required maxlength="64" placeholder="例如 生产跳板机"></div>
+     <div class="long"><label for="s-host">SSH 地址</label><input id="s-host" name="host" placeholder="IP 或域名" spellcheck="false" required></div>
+     <div class="short"><label for="s-port">SSH 端口</label><input id="s-port" name="port" type="number" min="1" max="65535" value="22" required></div>
+     <div><label for="s-user">SSH 用户名</label><input id="s-user" name="username" autocomplete="section-ssh username" required></div>
+     <div><label for="s-type">认证方式</label><select id="s-type" name="authType"><option value="password">密码</option><option value="privateKey">私钥</option></select></div>
+     <div class="full" id="s-secret"><label for="s-pass">SSH 密码</label><input type="password" id="s-pass" name="password" autocomplete="section-ssh new-password"></div>
+     <div class="full" id="s-keybox" hidden><label for="s-key">私钥内容</label><textarea id="s-key" spellcheck="false" name="privateKey" rows="4" placeholder="粘贴 OpenSSH 或 PEM 私钥"></textarea>
+     <label for="s-phrase">私钥口令（可选）</label><input id="s-phrase" name="passphrase" type="password" autocomplete="section-key new-password"></div>
+     <p class="hint full" id="s-keep" hidden>仅改名称时可留空凭据。连接信息变化时，请重新输入。</p>
+     <div class="full"><label for="s-fp">SSH 主机指纹</label>
+      <div class="inline"><input id="s-fp" name="fingerprint" required placeholder="SHA256:…" spellcheck="false"><button class="plain" type="button" id="probe">读取指纹</button></div>
+      <output id="fingerprint-full" hidden></output><label class="check" for="s-trust"><input type="checkbox" required id="s-trust">我已通过可信渠道核对主机指纹</label>
+     </div>
+    </div>
+    <p role="alert" class="error"></p>
+    <div class="dialog-end"><button type="button" class="plain" data-close>取消</button><button class="primary">保存服务器</button></div>
+   </form>
+  </dialog>
+  <dialog id="tunnel" aria-labelledby="tunnel-title">
+   <form id="tunnel-form">
+    <div class="dialog-top"><div class="mark" data-icon="route"></div><h1 id="tunnel-title">新增隧道</h1><button type="button" class="icon" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
+    <div class="fields">
+     <div><label for="t-name">隧道名称</label><input id="t-name" autofocus name="name" placeholder="例如 生产库" required maxlength="64"></div>
+     <div><label for="t-server">SSH 服务器</label><select id="t-server" name="serverId" required></select></div>
+     <fieldset class="full"><legend>转发方式</legend><div class="choices">
+      <label for="mode-host"><input type="radio" value="host" name="mode" id="mode-host" checked>整机同端口</label>
+      <label for="mode-single"><input type="radio" value="single" name="mode" id="mode-single">单端口映射</label>
+     </div><p class="hint" id="mode-note"></p></fieldset>
+     <div><label for="t-ip">网关 IP</label><select id="t-ip" name="listenHost" required></select></div>
+     <div><label for="t-target">目标主机</label><input id="t-target" name="targetHost" required placeholder="如 10.81.0.11 或域名" spellcheck="false"></div>
+     <div class="single"><label for="t-port">网关监听端口</label><input id="t-port" name="listenPort" type="number" min="1" max="65535" placeholder="33306"></div>
+     <div class="single"><label for="t-dest">目标端口</label><input id="t-dest" name="targetPort" type="number" min="1" max="65535" placeholder="3306"></div>
+     <div class="full"><label for="t-sources">允许访问的电脑或网段</label><p class="hint" id="source-note">默认仅当前电脑。可填写 10.80.0.0/24 或多个内网 IP，用逗号分隔。</p><input id="t-sources" name="sources" required aria-describedby="source-note" spellcheck="false"></div>
+     <div class="full host-only"><label for="t-exclude">额外保留端口（可选）</label><input id="t-exclude" name="exclude" placeholder="例如 80,443,8080"><p class="hint">自动跳过 22、管理端口、18081 及检测到的本机服务。在此填入需要单独映射的网关端口。</p></div>
+     <output id="preview" class="full"></output>
+     <label for="t-enabled" class="check full"><input id="t-enabled" name="enabled" type="checkbox" checked>保存后启用，重启后自动恢复</label>
+    </div>
+    <p class="error" role="alert"></p>
+    <div class="dialog-end"><button type="button" class="plain" data-close>取消</button><button class="primary">保存隧道</button></div>
+   </form>
+  </dialog>
+  <dialog id="batch" aria-labelledby="batch-title">
+   <form id="batch-form" action="/api/tunnels/batch" method="post" aria-labelledby="batch-title">
+    <div class="dialog-top"><div class="mark" data-icon="batch"></div><h1 id="batch-title">批量映射</h1><button type="button" class="icon" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
+    <fieldset id="b-fields" class="fields">
+     <legend class="sr">单端口映射设置</legend>
+     <div><label for="b-server">SSH 服务器</label><select id="b-server" name="serverId" required autofocus></select></div>
+     <div><label for="b-host">网关 IP</label><select id="b-host" name="listenHost"></select></div>
+     <div class="full">
+      <label for="b-sources">允许访问的电脑或网段</label>
+      <p class="hint" id="b-source-note">填写客户端的内网 IP，多个用逗号分隔。仅供本机使用时填写 127.0.0.1。</p>
+      <input id="b-sources" name="sources" maxlength="1024" spellcheck="false" autocorrect="off" autocapitalize="none" required aria-invalid="false" aria-describedby="b-source-note" placeholder="例如 10.80.0.31,10.80.0.32">
+     </div>
+     <div class="full">
+      <label for="b-rows">网关入口 → 目标地址</label>
+      <p class="hint" id="b-rows-note">每行一条，最多 64 条。可粘贴两列表格，选择网关 IP 后左列可只填端口。</p>
+      <textarea id="b-rows" name="rows" rows="5" required spellcheck="false" autocorrect="off" autocapitalize="none" aria-invalid="false" aria-describedby="b-rows-note" placeholder="10.80.0.10:13306   10.81.0.11:3306&#10;10.80.0.10:23306    10.81.0.12:3306"></textarea>
+     </div>
+     <label for="b-enabled" class="check full"><input type="checkbox" name="enabled" id="b-enabled" checked>保存后启用，重启后自动恢复</label>
+    </fieldset>
+    <div id="b-review" hidden>
+     <h2 id="b-heading" tabindex="-1"></h2>
+     <p id="b-overview"></p>
+     <div id="b-list-wrap" role="region" tabindex="0" aria-label="映射预览"><ol id="b-list"></ol></div>
+     <p id="b-result" class="hint"></p>
+    </div>
+    <p class="error" id="b-error" tabindex="-1"></p>
+    <div class="dialog-end">
+     <button type="button" class="plain" data-close id="b-cancel">取消</button>
+     <button type="button" class="plain" id="b-back" hidden>返回修改</button>
+     <button type="submit" class="primary" id="b-apply">检查映射</button>
+    </div>
+   </form>
+  </dialog>
+  <dialog id="confirm" class="compact" aria-labelledby="question">
+   <form method="dialog"><h1 id="question">确认操作</h1><p id="detail"></p>
+   <div class="dialog-end"><button class="plain" value="cancel" autofocus>取消</button><button class="danger" value="yes" id="accept">删除</button></div></form>
+  </dialog>
+  <dialog id="inspect" class="compact" aria-labelledby="inspect-title">
+   <form method="dialog"><h1 id="inspect-title">隧道详情</h1><dl id="inspect-list"></dl>
+   <div class="dialog-end"><button class="plain" autofocus>关闭</button></div></form>
+  </dialog>
+  <div role="status" id="notice"></div>
+</body>
+</html>
+

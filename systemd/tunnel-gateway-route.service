@@ -1,0 +1,40 @@
+[Unit]
+Description=Tunnel Gateway private IPv4 port router
+After=network-online.target nftables.service
+Wants=network-online.target
+ConditionFileIsExecutable=|/usr/sbin/nft
+ConditionFileIsExecutable=|/sbin/nft
+ConditionFileIsExecutable=|/usr/bin/nft
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tg-router
+Group=tunnel-gateway
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/etc/tunnel-gateway/gateway.env
+RuntimeDirectory=tunnel-gateway-route
+RuntimeDirectoryMode=0750
+UMask=0007
+ExecStart=/opt/tunnel-gateway/tunnel-gateway -router -reserve ${TG_RESERVED}
+ExecStopPost=/opt/tunnel-gateway/tunnel-gateway -clean-routes
+Restart=always
+RestartSec=3s
+TimeoutStopSec=20s
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/tunnel-gateway
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

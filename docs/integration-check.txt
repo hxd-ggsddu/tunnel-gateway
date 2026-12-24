@@ -1,0 +1,12 @@
+PASS unique administrator, TLS, token and cross-origin policy
+PASS real OpenSSH, verified host pin, encrypted Ed25519 key and credential redaction
+PASS whole-host original ports, new service, source ACL, direct-relay denial, reserved ports
+PASS 24 client requests, concurrent channels and TCP half-close
+PASS single port, start/stop, socket release
+PASS address-specific reservations, explicit single-port exception on the same IP
+PASS process restart, session invalidation, startup restore
+PASS independent routing component failure and recovery
+PASS SSH drop and automatic reconnect
+PASS reconciliation after firewall rule reload
+PASS SSH keepalive and route lease renewal
+PASS delete and logout

@@ -1,0 +1,159 @@
+Tunnel Gateway 1.1.0 / x86_64 / 2026-12-24
+历史记录已脱敏，地址、实例编号和映射端口均为示例值。
+以下为测试命令的结果摘录。所有实际云主机和生产服务均未参与测试。
+
+[Go 1.27.5 / Linux 测试与 go vet]
+--- PASS: TestExplicitPairs (0.00s)
+--- PASS: TestBatchCommitAtomic (0.97s)
+--- PASS: TestNetworks (0.00s)
+--- PASS: TestListenerOwnership (0.00s)
+--- PASS: TestStoreAtomicAndSealed (0.00s)
+--- PASS: TestAuthAndMethods (0.17s)
+--- PASS: TestSSHPassword (0.01s)
+--- PASS: TestSSHTimeoutCancellation (0.10s)
+PASS
+GO_VET_PASS
+exit=0
+
+[Go 1.26.1 / Linux 竞态检测]
+go version go1.26.1 linux/amd64
+ok  	tunnel-gateway/cmd/tunnel-gateway	4.132s
+RACE_TEST_PASS
+exit=0
+
+[原有功能扩展回归]
+PASS unique administrator, TLS, token and cross-origin policy
+PASS real OpenSSH, verified host pin, encrypted Ed25519 key and credential redaction
+PASS whole-host original ports, new service, source ACL, direct-relay denial, reserved ports
+PASS 24 client requests, concurrent channels and TCP half-close
+PASS single port, start/stop, socket release
+PASS address-specific reservations, explicit single-port exception on the same IP
+PASS process restart, session invalidation, startup restore
+PASS independent routing component failure and recovery
+PASS SSH drop and automatic reconnect
+PASS reconciliation after firewall rule reload
+PASS SSH keepalive and route lease renewal
+PASS delete and logout
+exit=0
+
+[四条批量映射与回环入口]
+PASS isolated gateway has no direct route to either target
+PASS unique administrator, TLS, token and cross-origin policy
+PASS real OpenSSH, verified host pin, encrypted Ed25519 key and credential redaction
+PASS localhost-only administration, management port closed to LAN
+PASS batch preview, atomic commit and duplicate submission rejection
+PASS 10.80.0.10:3306 -> 10.81.0.11:3306 (two clients)
+PASS 10.80.0.10:6379 -> 10.81.0.11:6379 (two clients)
+PASS 10.80.0.10:23306 -> 10.81.0.12:3306 (two clients)
+PASS 10.80.0.10:26379 -> 10.81.0.12:6379 (two clients)
+PASS all four rules and SSH credentials restored on gateway restart
+PASS unauthorized source denied, unconfigured port closed, rules removed
+PASS port conflicts after preview, both errors reported, neither free rule saved
+PASS batch preview, atomic commit and duplicate submission rejection
+PASS 10.80.0.10:13306 -> 10.81.0.11:3306 (two clients)
+PASS 10.80.0.10:16379 -> 10.81.0.11:6379 (two clients)
+PASS 10.80.0.10:23306 -> 10.81.0.12:3306 (two clients)
+PASS 10.80.0.10:26379 -> 10.81.0.12:6379 (two clients)
+PASS all four rules and SSH credentials restored on gateway restart
+PASS 4 same-port loopback rules plus 4 LAN rules, matching eight destinations
+PASS unauthorized source denied, unconfigured port closed, rules removed
+MULTIPLE_TARGETS_PASS
+exit=0
+
+[竞态检测版跨主机集成]
+PASS isolated gateway has no direct route to either target
+PASS unique administrator, TLS, token and cross-origin policy
+PASS real OpenSSH, verified host pin, encrypted Ed25519 key and credential redaction
+PASS localhost-only administration, management port closed to LAN
+PASS batch preview, atomic commit and duplicate submission rejection
+PASS 10.80.0.10:3306 -> 10.81.0.11:3306 (two clients)
+PASS 10.80.0.10:6379 -> 10.81.0.11:6379 (two clients)
+PASS 10.80.0.10:23306 -> 10.81.0.12:3306 (two clients)
+PASS 10.80.0.10:26379 -> 10.81.0.12:6379 (two clients)
+PASS all four rules and SSH credentials restored on gateway restart
+PASS unauthorized source denied, unconfigured port closed, rules removed
+PASS port conflicts after preview, both errors reported, neither free rule saved
+PASS batch preview, atomic commit and duplicate submission rejection
+PASS 10.80.0.10:13306 -> 10.81.0.11:3306 (two clients)
+PASS 10.80.0.10:16379 -> 10.81.0.11:6379 (two clients)
+PASS 10.80.0.10:23306 -> 10.81.0.12:3306 (two clients)
+PASS 10.80.0.10:26379 -> 10.81.0.12:6379 (two clients)
+PASS all four rules and SSH credentials restored on gateway restart
+PASS unauthorized source denied, unconfigured port closed, rules removed
+MULTIPLE_TARGETS_PASS
+exit=0
+
+[真实 MySQL 8.0.46、Redis 7.2.8 与 Chromium 页面操作（隔离环境）]
+PASS isolated gateway has no direct route to either target
+PASS unique administrator, TLS, token and cross-origin policy
+PASS real OpenSSH, verified host pin, encrypted Ed25519 key and credential redaction
+PASS localhost-only administration, management port closed to LAN
+PASS disposable MySQL and Redis instances started on both private targets
+PASS Redis 10.80.0.10:6379 -> PONG, key=redis-11
+PASS Redis 10.80.0.10:26379 -> PONG, key=redis-12
+PASS MySQL TLS 10.80.0.10:3306 -> server_id=11, port=3306
+PASS MySQL TLS 10.80.0.10:23306 -> server_id=12, port=3306
+PASS Chromium paste, both port conflicts, corrected preview, save and 4 ready rules
+PASS Redis 10.80.0.10:16379 -> PONG, key=redis-11
+PASS Redis 10.80.0.10:26379 -> PONG, key=redis-12
+PASS MySQL TLS 10.80.0.10:13306 -> server_id=11, port=3306
+PASS MySQL TLS 10.80.0.10:23306 -> server_id=12, port=3306
+DATABASE_PROTOCOLS_PASS
+exit=0
+
+[浏览器与 axe-core]
+axe setup []
+axe form []
+axe dashboard []
+axe mobile []
+axe login []
+axe home []
+axe batch-error []
+axe batch-preview []
+axe batch-mobile []
+axe batch-mobile-review []
+UI: batch field errors, preview, focus, mobile back/edit + save and delete passed
+UI: setup/login/server/tunnel/filter/edit/escape/details/help/mobile/logout/delete passed
+exit=0
+
+[Windows → WSL 本机检查（临时回环服务）]
+LAN bind 3306 Address already in use
+LAN bind 6379 Address already in use
+LAN bind 23306 available
+LAN bind 26379 available
+LAN bind 13306 available
+LAN bind 16379 available
+LAN bind 18443 available
+PASS Windows -> WSL loopback 23306,26379,13306,16379 with simultaneous LAN bind
+PASS Windows -> WSL HTTPS localhost 1.1.0
+PASS management page served with trusted temporary certificate
+PASS temporary process closed, no permanent installation
+exit=0
+
+[systemd / local]
+PASS rejected wildcard, public and unspecified loopback addresses
+安装成功    Tunnel Gateway 1.1.0  (x64)
+安装成功    Tunnel Gateway 1.1.0  (x64)
+PASS localhost-only management installation and upgrade
+PASS systemd capability separation and rule lifecycle
+PASS systemd crash recovery
+SYSTEMD_INSTALL_PASS
+exit=0
+
+[systemd / upgrade]
+PASS rejected wildcard, public and unspecified loopback addresses
+安装成功    Tunnel Gateway 1.0.0  (x64)
+安装成功    Tunnel Gateway 1.1.0  (x64)
+PASS systemd capability separation and rule lifecycle
+PASS systemd crash recovery
+SYSTEMD_INSTALL_PASS
+exit=0
+
+[systemd / standard]
+PASS rejected wildcard, public and unspecified loopback addresses
+安装成功    Tunnel Gateway 1.1.0  (x64)
+安装成功    Tunnel Gateway 1.1.0  (x64)
+PASS systemd capability separation and rule lifecycle
+PASS systemd crash recovery
+SYSTEMD_INSTALL_PASS
+exit=0

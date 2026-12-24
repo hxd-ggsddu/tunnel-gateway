@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 620 360" fill="none">
+ <defs>
+ <pattern id="grid" width="100" height="52" patternUnits="userSpaceOnUse"><path d="M0 0 100 52M0 52 100 0" stroke="#8bdeca" stroke-opacity=".18" stroke-width=".9"/></pattern>
+ <linearGradient id="lid" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#bcfff0"/><stop offset="1" stop-color="#4ebba9"/></linearGradient>
+ <linearGradient id="edge"><stop stop-color="#177a75"/><stop offset="1" stop-color="#50bba7"/></linearGradient>
+ <linearGradient id="dark" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#155556"/><stop offset="1" stop-color="#082e37"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2=".65" y2="1"><stop stop-color="#7deec4" stop-opacity=".8"/><stop offset="1" stop-color="#22bda3" stop-opacity=".04"/></linearGradient>
+ <radialGradient id="aura"><stop stop-color="#32eea7" stop-opacity=".28"/><stop offset="1" stop-color="#2edead" stop-opacity="0"/></radialGradient>
+ <radialGradient id="maskg"><stop offset=".38" stop-color="white"/><stop offset="1"/></radialGradient>
+ <mask id="m"><ellipse cx="310" cy="185" rx="385" ry="210" fill="url(#maskg)"/></mask>
+ <g id="port">
+ <path d="M-68 0v21q0 5 7 8l54 28q7 3 14 0l54-28q7-3 7-8V0" fill="url(#dark)" stroke="#4bafa1"/>
+ <path d="M0 34v24q4 0 9-2l54-28q5-3 5-6V1" fill="url(#edge)"/>
+ <path d="M-64-5-7-35q7-3 14 0L64-5q8 5 0 10L7 35q-7 3-14 0L-64 5q-8-5 0-10" fill="url(#lid)" stroke="#baf9e7" stroke-width="1.25"/>
+ <path d="M-51 21-17 39" stroke="#061e28" stroke-width="5" stroke-linecap="round"/>
+ <path d="m-51 21 22 12" stroke="#6bffcf" stroke-width="2" stroke-linecap="round"/>
+ <g fill="#adffda"><ellipse cx="22" cy="36" rx="2" ry="2.6"/><ellipse cx="29" cy="32" rx="2" ry="2.6"/></g>
+ <path d="m43 26 14-8m-14 12 14-8" stroke="#197773" stroke-width="2"/>
+ </g>
+ <g id="pad">
+ <path d="M-96-3-4-51q4-2 8 0L96-3q6 3 0 6L4 51q-4 2-8 0L-96 3q-6-3 0-6" fill="#104549" fill-opacity=".88" stroke="#3db297"/>
+ <path d="M-79 0 0-41 79 0 0 41Z" fill="#126560" stroke="#82fdd1" stroke-dasharray="4 4"/>
+ </g>
+ <g id="node"><circle r="12" fill="#17aa8e" opacity=".3"/><circle r="5" fill="#c2ffcb" stroke="#48ffc9" stroke-width="2"/></g>
+ <g id="point"><path d="M-5 0H5M0-5V5" stroke="#a0eadb" stroke-width="1.4"/></g>
+ </defs>
+ <path fill="url(#grid)" d="M0 0h620v360H0z" mask="url(#m)"/>
+ <ellipse cx="310" cy="204" rx="274" ry="174" fill="url(#aura)"/>
+ <g stroke-linejoin="round">
+ <path d="m-32 141 152 79 160-83 203 105 180-94M54 349l209-109 142 74 253-132M150 100l100-52 350 182" stroke="#57c8a7" opacity=".48" stroke-dasharray="5 5"/>
+ <path d="M3 269 130 203 324 304 505 210 627 274M130 203 325 102 520 203M324 304V110" stroke="#73f5c4" stroke-width="7" opacity=".1"/>
+ <path d="M3 269 130 203 324 304 505 210 627 274M130 203 325 102 520 203" stroke="#8af6c5" stroke-width="2"/>
+ <path d="M36 266 130 217 324 318 505 224 594 271" stroke="#39c59e" stroke-width="1.5"/>
+ </g>
+ <use xlink:href="#node" x="324" y="304"/><use xlink:href="#node" x="60" y="239"/><use xlink:href="#node" x="522" y="219"/>
+ <g transform="translate(324 146)">
+ <use xlink:href="#pad" transform="scale(1.15)"/>
+ <path d="M-92 0v-78l92-48 92 48V0L0 48Z" fill="url(#glass)" opacity=".45"/>
+ <use xlink:href="#port" y="-28"/><use xlink:href="#port" y="-57"/><use xlink:href="#port" y="-86"/>
+ <path d="m-34-86 34-18 34 18-34 18z" stroke="#f5fff4" stroke-width="1.4"/>
+ <path d="m-17-86 17-9 17 9-17 9z" fill="#186e69"/>
+ </g>
+ <g transform="translate(129 197) scale(.68)"><use xlink:href="#pad"/><use xlink:href="#port" y="-30"/><use xlink:href="#port" y="-59"/></g>
+ <g transform="translate(507 203) scale(.72)"><use xlink:href="#pad"/><use xlink:href="#port" y="-30"/><use xlink:href="#port" y="-59"/></g>
+ <g transform="translate(323 272) scale(.52)"><use xlink:href="#pad"/><use xlink:href="#port" y="-30"/><path d="m-10-32 10-5 10 5-10 5Z" fill="#0a584e"/></g>
+ <use xlink:href="#node" x="207" y="243"/><use xlink:href="#node" x="426" y="251"/>
+ <use xlink:href="#point" x="110" y="73"/><use xlink:href="#point" x="479" y="63"/><use xlink:href="#point" x="204" y="308"/><use xlink:href="#point" x="531" y="295"/>
+</svg>

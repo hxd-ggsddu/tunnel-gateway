@@ -1,0 +1,35 @@
+[Unit]
+Description=Tunnel Gateway HTTPS and SSH relay
+Wants=network-online.target tunnel-gateway-route.service
+After=network-online.target tunnel-gateway-route.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tunnel-gateway
+Group=tunnel-gateway
+EnvironmentFile=/etc/tunnel-gateway/gateway.env
+ExecStart=/opt/tunnel-gateway/tunnel-gateway -listen ${TG_LISTEN}
+WorkingDirectory=/var/lib/tunnel-gateway
+UMask=0077
+Restart=always
+RestartSec=4s
+TimeoutStopSec=35s
+LimitNOFILE=16384
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/tunnel-gateway
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

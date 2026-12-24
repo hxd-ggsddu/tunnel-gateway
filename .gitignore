@@ -1,0 +1,8 @@
+/build/
+/dist/
+*.tmp
+*.key
+*.token
+*.log
+__pycache__/
+
