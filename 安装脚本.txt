@@ -1,1 +1,2 @@
+# 默认仅允许本机管理。如需内网管理，请将 127.0.0.1 换成此服务器的内网 IP。
 sudo bash tunnel-gateway-linux-x64.run --ip 127.0.0.1 --port 18443

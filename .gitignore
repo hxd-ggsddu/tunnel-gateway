@@ -6,3 +6,16 @@
 *.log
 __pycache__/
 
+# Local deployment data, credentials and key material
+.env
+.env.*
+!.env.example
+gateway.env
+config.json
+gateway.crt
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+secrets/
