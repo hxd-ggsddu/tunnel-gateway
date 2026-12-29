@@ -53,6 +53,8 @@ case ${TG_INSTALL_VARIANT:-standard} in
   local) touch "$r/root/local" ;;
   upgrade) cp build/v1.0.0-linux-x64.run "$r/root/previous.run" ;;
   wslupgrade) touch "$r/root/local"; cp build/v1.1.0-linux-x64.run "$r/root/previous.run" ;;
+  jumpupgrade) touch "$r/root/local"; cp build/v1.1.1-linux-x64.run "$r/root/previous.run" ;;
+  natupgrade) touch "$r/root/nat"; cp build/v1.1.1-linux-x64.run "$r/root/previous.run" ;;
   standard) ;;
   *) exit 2 ;;
 esac

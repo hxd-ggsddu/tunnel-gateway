@@ -20,7 +20,36 @@ const main=async()=>{
   await page.click('#account [type=submit]');
   await page.waitForSelector('#batch-open');
   assert.equal(await page.locator('#rows tr').count(),0);
+  if(process.env.TG_JUMP==='1'){
+   await page.click('[data-page=servers]');
+   const leaf=page.locator('#rows tr').filter({hasText:'内网 SSH'});
+   const parent=page.locator('#rows tr').filter({hasText:'网关直连'});
+   await parent.locator('[data-action=edit]').click();
+   assert.equal(await page.locator('#s-jump option').count(),1);
+   await page.keyboard.press('Escape');
+   await leaf.locator('[data-action=edit]').click();
+   const jump=await page.inputValue('#s-jump');
+   const fingerprint=await page.inputValue('#s-fp');
+   assert(jump&&fingerprint);
+   assert.match(await page.locator('#jump-note').textContent(),/云跳板机/);
+   await page.selectOption('#s-jump','');
+   assert.equal(await page.inputValue('#s-fp'),'');
+   assert.equal(await page.isChecked('#s-trust'),false);
+   await page.selectOption('#s-jump',jump);
+   await page.click('#probe');
+   await page.waitForFunction(fp=>document.querySelector('#s-fp').value===fp,fingerprint);
+   await page.check('#s-trust');
+   await page.click('#server-form .primary');
+   await page.waitForSelector('#server',{state:'hidden'});
+   await leaf.locator('[data-action=test]').click();
+   await page.waitForFunction(()=>document.querySelector('#notice').textContent==='SSH 连接成功');
+   await page.click('[data-page=tunnels]');
+   console.log('PASS browser parent selection, descendant exclusion, host key refetch and nested login');
+  }
   await page.click('#batch-open');
+  if(process.env.TG_JUMP==='1'){
+   assert.match(await page.locator('#b-server option:checked').textContent(),/内网 SSH.*云跳板机/);
+  }
   await page.fill('#b-sources','10.80.0.31,10.80.0.32');
   const original=fs.readFileSync('original.txt','utf8').trim();
   const alternate=fs.readFileSync('alternate.txt','utf8').trim();
@@ -36,6 +65,9 @@ const main=async()=>{
   await pic('pairs');
   await save();
   await page.waitForSelector('#b-review');
+  if(process.env.TG_JUMP==='1'){
+   assert.match(await page.locator('#b-overview').textContent(),/云跳板机 → 内网 SSH/);
+  }
   assert.equal(await page.locator('#b-list li').count(),4);
   const actual=await page.locator('#b-list li').allTextContents();
   assert.deepEqual(actual,alternate.split(/\r?\n/).map(r=>r.trim().split(/\s+/).join(' → ')));

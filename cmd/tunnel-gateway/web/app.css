@@ -11,7 +11,7 @@ body,h1,h2,h3,p,dl,dd,fieldset,legend{margin:0;padding:0}
 button,input,textarea,select{font:inherit;color:inherit}
 input,textarea,select{width:100%;min-width:0;background:white;border:1px solid #bfcdd1;border-radius:8px;min-height:42px;padding:8px 11px;transition:border-color .14s}
 input::placeholder,textarea::placeholder{color:#6d7e84}
-input[type=checkbox],input[type=radio]{min-height:18px;width:18px;height:18px;flex:none;margin:0;accent-color:var(--green)}
+input[type=checkbox]{min-height:18px;width:18px;height:18px;flex:none;margin:0;accent-color:var(--green)}
 input:focus,textarea:focus,select:focus{border-color:var(--green)}
 :focus-visible{outline:3px solid #149579;outline-offset:3px}
 :where(h1[tabindex="-1"]):focus{outline:0}
@@ -148,10 +148,10 @@ dialog h1{font-size:1.33rem}
 .fields>*{grid-column:span 3;min-width:0}
 .fields .full{grid-column:1/-1}
 .fields .long{grid-column:span 4}.fields .short{grid-column:span 2}
+#jump-note{background:#edf7f3;color:#24574e;padding:10px 13px;border-radius:8px;font-size:.88rem;overflow-wrap:anywhere}
+#s-jump,#t-server,#b-server{text-overflow:ellipsis}
+#preview{white-space:pre-line}
 fieldset{border:0}
-.choices{display:flex;gap:12px}
-.choices label{display:flex;gap:9px;padding:10px 12px;flex:1;align-items:center;border:1px solid var(--line);border-radius:9px;cursor:pointer}
-.choices label:has(:checked){background:#effbf6;color:#066353;border-color:#17997c}
 #s-trust{flex-shrink:0}#fingerprint-full:not([hidden]){display:block;margin-top:10px;font-size:.86rem;user-select:all}#fingerprint-full+label,.fields textarea+label{margin:12px 0 0}
 output{padding:12px 14px;background:#f0f6f6;color:#17524e;border-radius:9px;overflow-wrap:anywhere;line-height:1.6}
 .dialog-end{padding:16px 28px;background:#f8fafb;border-top:1px solid var(--line);margin:24px -28px 0;justify-content:flex-end}
@@ -212,7 +212,6 @@ output{padding:12px 14px;background:#f0f6f6;color:#17524e;border-radius:9px;over
  #add{padding-inline:10px}
  .fields{gap:11px}
  .fields>div:not(.long,.short){grid-column:1/-1}
- .choices{gap:6px}.choices label{font-size:.86rem;padding:8px 6px;gap:4px}
  dialog form{padding:20px 18px 0}
  .dialog-end{margin-inline:-18px;padding-inline:18px}
  .dialog-top{margin-bottom:14px}

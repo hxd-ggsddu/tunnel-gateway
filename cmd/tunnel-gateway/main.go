@@ -36,7 +36,7 @@ import (
 //go:embed web/*
 var assets embed.FS
 
-const version = "1.1.1"
+const version = "1.2.0"
 
 func main() {
 	if err := start(); err != nil {
@@ -45,11 +45,9 @@ func main() {
 }
 func start() error {
 	web := flag.String("listen", "127.0.0.1:18080", "管理界面地址")
+	publicIP := flag.String("public-ip", os.Getenv("TG_PUBLIC_IP"), "云服务器映射到管理端口的公网 IPv4")
+	checkAddr := flag.Bool("check-listen", false, "仅检查管理地址参数")
 	dir := flag.String("data-dir", "/var/lib/tunnel-gateway", "数据目录")
-	path := flag.String("socket", defaultRouter, "本机路由组件套接字")
-	route := flag.Bool("router", false, "运行独立整机路由组件")
-	clean := flag.Bool("clean-routes", false, "停止后清理本产品的临时规则")
-	keep := flag.String("reserve", "18080", "网关保留端口")
 	info := flag.Bool("info", false, "验证管理地址并输出访问方式")
 	reset := flag.Bool("reset-password", false, "在终端重置唯一账号的密码")
 	showVersion := flag.Bool("version", false, "显示版本")
@@ -60,15 +58,16 @@ func start() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *route || *clean {
-		return runRouter(ctx, *path, *keep, *clean)
-	}
 	ap, err := netip.ParseAddrPort(*web)
-	if err != nil || !ap.Addr().Is4() || !(ap.Addr().IsPrivate() || ap.Addr().IsLoopback()) || ap.Port() == 0 || ap.Port() == 22 || int(ap.Port()) == relayPort {
-		return errors.New("管理入口须为指定的内网 IPv4:端口，22 和 18081 为保留端口")
+	if err != nil || !ap.Addr().Is4() || !(ap.Addr().IsPrivate() || ap.Addr().IsLoopback()) || ap.Port() == 0 || ap.Port() == 22 {
+		return errors.New("管理入口须为指定的内网 IPv4:端口，22 为 SSH 保留端口")
+	}
+	publicWeb, err := publicAddress(ap, *publicIP)
+	if err != nil || *checkAddr {
+		return err
 	}
 	if *info {
-		return printInfo(*web, *dir)
+		return printInfo(*web, publicWeb, *dir)
 	}
 	if err = os.MkdirAll(*dir, 0700); err != nil {
 		return err
@@ -100,14 +99,15 @@ func start() error {
 	if !slices.Contains(localHosts(), host) {
 		return errors.New("找不到指定管理地址，请检查网卡配置")
 	}
-	cert, err := loadCert(*dir, host)
+	cert, err := loadCert(*dir, host, *publicIP)
 	if err != nil {
 		return err
 	}
 	if sshTransport.Control != nil {
 		log.Printf("已启用 WSL SSH 连接兼容设置，TCP MSS 上限 %d 字节", wslSSHMaxSegment)
 	}
-	a := newApp(store, *web, *path, tokenFile)
+	a := newApp(store, *web, tokenFile)
+	a.publicWeb = publicWeb
 	server := &http.Server{
 		Addr: *web, Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 20 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
@@ -148,11 +148,33 @@ func ensureToken(file string) error {
 	return writeFile(file, []byte(randomToken(32)+"\n"))
 }
 
-func loadCert(dir, host string) (tls.Certificate, error) {
+// One explicitly configured NAT address may share the listener's port.
+// It is never used for binding sockets, dialing, or choosing a business IP.
+func publicAddress(listen netip.AddrPort, raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	ip, err := netip.ParseAddr(raw)
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.As4()[0] == 0 || ip.As4()[0] >= 240 {
+		return "", errors.New("公网管理地址须为单个公网 IPv4，不含端口或协议")
+	}
+	if !listen.Addr().IsPrivate() {
+		return "", errors.New("公网管理地址只能与内网网卡地址配合使用")
+	}
+	return netip.AddrPortFrom(ip, listen.Port()).String(), nil
+}
+
+func loadCert(dir, host, publicIP string) (tls.Certificate, error) {
+	ips := []net.IP{net.ParseIP(host)}
+	if publicIP != "" {
+		ips = append(ips, net.ParseIP(publicIP))
+	}
 	certPath := filepath.Join(dir, "gateway.crt")
 	keyPath := filepath.Join(dir, "gateway.key")
 	if pair, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
-		if cert, e := x509.ParseCertificate(pair.Certificate[0]); e == nil && cert.VerifyHostname(host) == nil && time.Until(cert.NotAfter) > 30*24*time.Hour {
+		if cert, e := x509.ParseCertificate(pair.Certificate[0]); e == nil && len(cert.IPAddresses) == len(ips) &&
+			cert.VerifyHostname(host) == nil && (publicIP == "" || cert.VerifyHostname(publicIP) == nil) &&
+			time.Until(cert.NotAfter) > 30*24*time.Hour {
 			return pair, nil
 		}
 	}
@@ -167,7 +189,7 @@ func loadCert(dir, host string) (tls.Certificate, error) {
 	tmpl := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "Tunnel Gateway " + host},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(2, 0, 0),
-		IPAddresses: []net.IP{net.ParseIP(host)}, KeyUsage: x509.KeyUsageDigitalSignature,
+		IPAddresses: ips, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -186,7 +208,7 @@ func loadCert(dir, host string) (tls.Certificate, error) {
 	}
 	return tls.LoadX509KeyPair(certPath, keyPath)
 }
-func printInfo(web, dir string) error {
+func printInfo(web, publicWeb, dir string) error {
 	b, err := os.ReadFile(filepath.Join(dir, "gateway.crt"))
 	if err != nil {
 		return err
@@ -204,6 +226,10 @@ func printInfo(web, dir string) error {
 	r.Body.Close()
 	if r.StatusCode != 200 {
 		return errors.New("健康检查失败")
+	}
+	if publicWeb != "" {
+		fmt.Printf("内网地址    %s\n", url)
+		url = "https://" + publicWeb + "/"
 	}
 	fmt.Printf("管理地址    %s\n证书 SHA256 %X\n", url, sha256.Sum256(r.TLS.PeerCertificates[0].Raw))
 	if token, e := os.ReadFile(filepath.Join(dir, "bootstrap.token")); e == nil {

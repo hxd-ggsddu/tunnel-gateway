@@ -11,7 +11,6 @@ gw = "10.80.0.10" if multiple else "10.71.0.10"
 local_admin = multiple and os.environ.get('TG_LOCAL_ADMIN') == '1'
 web = '127.0.0.1:18443' if local_admin else gw + (":18443" if multiple else ":18080")
 db = Path("db")
-unix = str(Path("control.sock").absolute())
 token = ""
 procs = []
 
@@ -87,7 +86,7 @@ def expect(port,response,**kw):
 def sshd():
     return start(['nsenter','-t',backend,'-n','/usr/sbin/sshd','-D','-e','-f',os.path.abspath('sshd.conf')],start_new_session=True)
 def service():
-    p=start(['setpriv','--reuid=nobody','--regid='+str(os.stat('.').st_gid),'--clear-groups','./gw','-listen',web,'-data-dir','db','-socket',unix])
+    p=start(['setpriv','--reuid=nobody','--regid='+str(os.stat('.').st_gid),'--clear-groups','./gw','-listen',web,'-data-dir','db'])
     wait(lambda: (db/'gateway.crt').exists() and api('status'))
     return p
 def getrule(id):
@@ -96,12 +95,6 @@ def ready(id):
     return wait(lambda:getrule(id).get("state")=="ready")
 def ssh_target(port):
     return start(['nsenter','-t',backend,'-n','python3','-c',echo,str(port)])
-def router():
-    # The service account is separate and only has CAP_NET_ADMIN.
-    gid=str(os.stat('.').st_gid)
-    p=start(['setpriv','--reuid=daemon','--regid='+gid,'--clear-groups','--inh-caps=+net_admin','--ambient-caps=+net_admin','./gw','-router','-socket',unix,'-reserve','18080,2223'])
-    wait(lambda:os.path.exists(unix))
-    return p
 
 try:
     os.chmod('.',0o775)
@@ -115,8 +108,6 @@ try:
         for n in (3306,6379,4444,2223):
             ssh_target(n)
     ssh = sshd()
-    if not multiple:
-        routing=router()
     main=service()
     assert not api('status')['initialized']
     api('state',want=401)
@@ -142,6 +133,9 @@ try:
     for secret in (admin['password'],srv['passphrase'],'BEGIN OPENSSH PRIVATE KEY'):
         assert secret not in (db/'config.json').read_text() and secret not in str(api('state'))
     print('PASS real OpenSSH, verified host pin, encrypted Ed25519 key and credential redaction')
+    if os.environ.get('TG_JUMP') == '1':
+        import jump
+        sid=jump.check(api, start, wait, ready, getrule, backend, sid, srv, multiple)
     if multiple:
         import multiple_targets
         def restart():
@@ -163,23 +157,22 @@ try:
         else:
             multiple_targets.check(api,sid,start,connect,ready,gw,targets,restart)
         sys.exit(0)
-    rule={'name':'host','serverId':sid,'targetHost':'127.0.0.1','listenHost':gw,'sources':'10.71.0.12','exclude':'4444','mode':'host','enabled':True}
+    rule={'name':'database','serverId':sid,'targetHost':'127.0.0.1','listenHost':gw,'sources':'10.71.0.12','listenPort':3306,'targetPort':3306,'mode':'single','enabled':True}
+    api('tunnels','POST',dict(rule,mode='host'),want=409)
+    api('tunnels','POST',dict(rule,listenPort=8999),want=409)
     api('tunnels','POST',dict(rule,sources='0.0.0.0/0'),want=409)
     tid=api('tunnels','POST',rule)['id']
     api('tunnels','POST',rule,want=409)
     api('servers/'+sid,'DELETE',want=409)
     ready(tid)
-    wait(lambda:8999 in getrule(tid).get('reserved',[]))
-    assert 3306 not in getrule(tid)['reserved']
     expect(3306,'3306:ok')
-    expect(6379,'6379:ok')
+    expect(6379,'refused')
     expect(4444,'refused')
     expect(2223,'refused')
-    expect(3306,'refused',source='10.71.0.13')
-    assert connect(18081) in ('','refused')
+    assert connect(3306,source='10.71.0.13') in ('','refused')
     ssh_target(8091)
-    wait(lambda:connect(8091)=='8091:ok')
-    print('PASS whole-host original ports, new service, source ACL, direct-relay denial, reserved ports')
+    expect(8091,'refused')
+    print('PASS explicit ports only, source ACL, listener conflicts and retired mode rejection')
     with ThreadPoolExecutor(8) as pool:
         out=list(pool.map(lambda i:connect(3306,payload='stream'+str(i)),range(24)))
         assert out==['3306:stream'+str(i) for i in range(24)]
@@ -195,16 +188,14 @@ try:
     expect(33306,'3306:ok',host='10.71.0.11')
     print('PASS single port, start/stop, socket release')
     alias=dict(other,name='exception',listenHost=gw,listenPort=4444,targetPort=6379)
-    api('tunnels','POST',dict(alias,listenPort=4011),want=409)
     exception=api('tunnels','POST',alias)['id']
     ready(exception)
     expect(4444,'6379:ok')
-    api('tunnels/'+tid,'PUT',dict(rule,exclude=''),want=409)
+    api('tunnels/'+tid,'PUT',dict(rule,listenPort=4444),want=409)
     api('tunnels/'+exception,'DELETE')
     expect(4444,'refused')
-    print('PASS address-specific reservations, explicit single-port exception on the same IP')
+    print('PASS independent mappings and conflict protection on the same IP')
     main.terminate();main.wait(10)
-    wait(lambda:'tgw_v1_' not in sp.check_output(['nft','list','tables'],text=True))
     main=service()
     api('state',want=401)
     token=api('login','POST',admin)['token']
@@ -212,11 +203,6 @@ try:
     expect(3306,'3306:ok')
     expect(33306,'3306:ok',host='10.71.0.11')
     print('PASS process restart, session invalidation, startup restore')
-    routing.terminate();routing.wait(10)
-    wait(lambda:getrule(tid)['state']!='ready')
-    routing=router()
-    ready(tid);expect(3306,'3306:ok')
-    print('PASS independent routing component failure and recovery')
     previous_retries=getrule(tid)['retries']
     sp.run(['ip','link','set','b0','down'],check=True)
     for item in Path('/proc').glob('[0-9]*/comm'):
@@ -230,16 +216,12 @@ try:
     ssh=sshd()
     wait(lambda:getrule(tid).get('retries',0)>previous_retries)
     ready(tid)
-    expect(6379,'6379:ok')
+    expect(3306,'3306:ok')
     print('PASS SSH drop and automatic reconnect')
-    # A route table removed by a firewall reload is recreated on the next check.
     if os.environ.get('TG_EXTENDED') == '1':
-        sp.run(['nft','flush','chain','ip','tgw_v1_0a47000a','ingress'],check=True)
-        wait(lambda:connect(3306)=='3306:ok',timeout=14)
-        print('PASS reconciliation after firewall rule reload')
         time.sleep(23)
-        expect(6379,'6379:ok')
-        print('PASS SSH keepalive and route lease renewal')
+        expect(3306,'3306:ok')
+        print('PASS SSH keepalive')
     api('tunnels/'+tid+'/stop','POST')
     wait(lambda:connect(3306)=='refused')
     api('tunnels/'+tid,'DELETE')

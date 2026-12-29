@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix="tg-local-") as tmp:
             with closing(peer):
                 assert addr[0]=="127.0.0.1",addr[0]
                 peer.sendall(("local-"+str(loop.getsockname()[1])).encode())
-    with sp.Popen(['./build/tunnel-gateway-x64','-listen','127.0.0.1:18443','-data-dir',tmp,'-socket',tmp+'/unused.sock'],
+    with sp.Popen(['./build/tunnel-gateway-x64','-listen','127.0.0.1:18443','-data-dir',tmp],
                   stdout=sp.DEVNULL,stderr=sp.DEVNULL,stdin=sp.DEVNULL) as gw:
         try:
             for _ in range(100):

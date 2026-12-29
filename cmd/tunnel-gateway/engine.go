@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -43,16 +44,87 @@ func authMethod(method string, c Credentials) (ssh.AuthMethod, error) {
 	return ssh.PublicKeys(signer), nil
 }
 
-// A fingerprint lookup aborts the handshake before user authentication.
-func dialSSH(ctx context.Context, e Endpoint, auth ssh.AuthMethod, probe *string) (*ssh.Client, error) {
+// The outer TCP connection owns every nested SSH transport. Closing it also
+// interrupts a stalled handshake inside a channel (which has no deadlines).
+type sshPath struct {
+	root   net.Conn
+	client *ssh.Client
+}
+
+func (p *sshPath) Close() {
+	if p.root != nil {
+		_ = p.root.Close()
+	}
+}
+
+// connectRoute is shared by the workers, the login test and fingerprint
+// lookup. For a probe only the saved parents authenticate. The last hop
+// aborts at HostKeyCallback, before its user authentication begins.
+func connectRoute(ctx context.Context, store *Store, route []Server, probe *string) (*sshPath, error) {
+	if len(route) == 0 {
+		return nil, errors.New("缺少 SSH 服务器，请检查跳板机配置")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	p := new(sshPath)
+	for i, srv := range route {
+		last := i == len(route)-1
+		var err error
+		if last && probe != nil {
+			*probe = ""
+			err = p.dial(ctx, srv.Endpoint, nil, probe)
+		} else {
+			err = p.login(ctx, store, srv)
+		}
+		if err != nil {
+			p.Close()
+			if len(route) > 1 {
+				if !last {
+					return nil, fmt.Errorf("跳板机「%s」连接失败，%w", srv.Name, err)
+				}
+				return nil, fmt.Errorf("经「%s」连接 %s 失败，%w", route[i-1].Name, address(srv.Host, srv.Port), err)
+			}
+			return nil, err
+		}
+	}
+	if probe != nil {
+		p.Close()
+		return nil, nil
+	}
+	return p, nil
+}
+
+func (p *sshPath) dial(ctx context.Context, e Endpoint, auth ssh.AuthMethod, probe *string) error {
 	addr := address(e.Host, e.Port)
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	conn, err := sshTransport.DialContext(cctx, "tcp", addr)
-	if err != nil {
-		return nil, sshDialError(addr, err)
+	var conn net.Conn
+	var err error
+	if p.client == nil {
+		conn, err = sshTransport.DialContext(cctx, "tcp", addr)
+		if err != nil {
+			return sshDialError(addr, err)
+		}
+		p.root = conn
+	} else {
+		// The previous SSH server resolves this address. Do not resolve a
+		// private host locally or open an intermediate listening socket.
+		conn, err = p.client.DialContext(cctx, "tcp", addr)
+		if err != nil {
+			var oe *ssh.OpenChannelError
+			switch {
+			case errors.As(err, &oe) && oe.Reason == ssh.Prohibited:
+				return errors.New("上级跳板机禁止转发到该 SSH 地址，请检查转发权限")
+			case errors.Is(err, context.DeadlineExceeded):
+				return errors.New("从上级跳板机连接超时，请检查网络和端口")
+			case errors.Is(err, context.Canceled):
+				return errors.New("连接请求已取消")
+			default:
+				return errors.New("上级跳板机无法连接该 SSH 端口，使用反向隧道时请检查跳板机上的监听")
+			}
+		}
 	}
-	stop := context.AfterFunc(cctx, func() { conn.Close() })
+	stop := context.AfterFunc(cctx, p.Close)
 	cfg := &ssh.ClientConfig{User: e.Username, HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
 		actual := ssh.FingerprintSHA256(k)
 		if probe != nil {
@@ -70,28 +142,27 @@ func dialSSH(ctx context.Context, e Endpoint, auth ssh.AuthMethod, probe *string
 	cc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	stopped := stop()
 	if err != nil || !stopped {
-		conn.Close()
 		if probe != nil && *probe != "" {
-			return nil, nil
+			return nil
 		}
-		return nil, sshHandshakeError(addr, cctx.Err(), err)
+		return sshHandshakeError(addr, cctx.Err(), err)
 	}
 	if probe != nil {
-		conn.Close()
-		return nil, errors.New("未读到 SSH 指纹")
+		return errors.New("未读到 SSH 指纹")
 	}
-	return ssh.NewClient(cc, chans, reqs), nil
+	p.client = ssh.NewClient(cc, chans, reqs)
+	return nil
 }
-func connect(ctx context.Context, store *Store, v Server) (*ssh.Client, error) {
+func (p *sshPath) login(ctx context.Context, store *Store, v Server) error {
 	cred, err := store.open(v)
 	if err != nil {
-		return nil, errSecret
+		return errSecret
 	}
 	method, err := authMethod(v.AuthType, cred)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return dialSSH(ctx, v.Endpoint, method, nil)
+	return p.dial(ctx, v.Endpoint, method, nil)
 }
 
 type Health struct {
@@ -101,8 +172,8 @@ type Health struct {
 	Retries     int    `json:"retries"`
 	Uploaded    int64  `json:"uploaded"`
 	Downloaded  int64  `json:"downloaded"`
-	Reserved    []int  `json:"reserved,omitempty"`
-	Since       string `json:"since,omitempty"`
+
+	Since string `json:"since,omitempty"`
 }
 type LiveTunnel struct {
 	Tunnel
@@ -110,7 +181,7 @@ type LiveTunnel struct {
 }
 type worker struct {
 	rule             Tunnel
-	srv              Server
+	route            []Server
 	cancel           context.CancelFunc
 	done             chan struct{}
 	mu               sync.Mutex
@@ -149,16 +220,16 @@ func (w *worker) view() Health {
 }
 
 type Manager struct {
-	store   *Store
-	web     string
-	router  string
+	store *Store
+	web   string
+
 	mu      sync.Mutex
 	running map[string]*worker
 	slots   chan struct{}
 }
 
-func newManager(s *Store, web, router string) *Manager {
-	return &Manager{store: s, web: web, router: router, running: make(map[string]*worker), slots: make(chan struct{}, 1024)}
+func newManager(s *Store, web string) *Manager {
+	return &Manager{store: s, web: web, running: make(map[string]*worker), slots: make(chan struct{}, 1024)}
 }
 func (m *Manager) live(t Tunnel) LiveTunnel {
 	m.mu.Lock()
@@ -179,7 +250,8 @@ func (m *Manager) reconcile(shutdown bool) {
 	cfg := m.store.snapshot()
 	for id, w := range m.running {
 		t, ok := cfg.Tunnels[id]
-		if shutdown || !ok || !t.Enabled || t != w.rule || cfg.Servers[t.ServerID] != w.srv {
+		route, _ := cfg.sshRoute(t.ServerID)
+		if shutdown || !ok || !t.Enabled || t != w.rule || !slices.Equal(route, w.route) {
 			w.cancel()
 			<-w.done
 			delete(m.running, id)
@@ -193,8 +265,15 @@ func (m *Manager) reconcile(shutdown bool) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		w := &worker{rule: t, srv: cfg.Servers[t.ServerID], cancel: cancel, done: make(chan struct{}), health: Health{State: "connecting"}}
+		route, err := cfg.sshRoute(t.ServerID)
+		w := &worker{rule: t, route: route, cancel: cancel, done: make(chan struct{}), health: Health{State: "connecting"}}
 		m.running[id] = w
+		if err != nil {
+			w.status("error", err.Error())
+			cancel()
+			close(w.done)
+			continue
+		}
 		go m.run(ctx, w)
 	}
 }
@@ -233,32 +312,20 @@ func (m *Manager) serveOnce(ctx context.Context, w *worker) error {
 	if err != nil {
 		return err
 	}
-	client, err := connect(ctx, m.store, w.srv)
+	path, err := connectRoute(ctx, m.store, w.route, nil)
 	if err != nil {
 		return err
 	}
-	defer client.Close()
-	bindPort := t.ListenPort
-	if t.Mode == "host" {
-		bindPort = relayPort
-	}
-	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(t.ListenHost), Port: bindPort})
+	defer path.Close()
+	client := path.client
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(t.ListenHost), Port: t.ListenPort})
 	if err != nil {
-		return fmt.Errorf("无法监听 %s，请检查端口占用和地址", address(t.ListenHost, bindPort))
+		return fmt.Errorf("无法监听 %s，请检查端口占用和地址", address(t.ListenHost, t.ListenPort))
 	}
 	defer ln.Close()
 	child, end := context.WithCancel(ctx)
 	defer end()
 	closed := make(chan error, 4)
-	if t.Mode == "host" {
-		relayPort := ln.Addr().(*net.TCPAddr).Port
-		lease, err := acquireRoute(child, m.router, t, relayPort)
-		if err != nil {
-			return err
-		}
-		defer lease.Close()
-		go lease.Monitor(child, w, closed)
-	}
 	go func() { _ = client.Wait(); closed <- errors.New("SSH 连接已断开") }()
 	go keepAlive(child, client, closed)
 	w.status("ready", "")
@@ -276,14 +343,6 @@ func (m *Manager) serveOnce(ctx context.Context, w *worker) error {
 				c.Close()
 				continue
 			}
-			dest := t.TargetPort
-			if t.Mode == "host" {
-				dest, e = originalPort(c, t.ListenHost)
-				if e != nil {
-					c.Close()
-					continue
-				}
-			}
 			select {
 			case m.slots <- struct{}{}:
 			default:
@@ -295,7 +354,7 @@ func (m *Manager) serveOnce(ctx context.Context, w *worker) error {
 			go func() {
 				defer copies.Done()
 				defer func() { w.active.Add(-1); <-m.slots }()
-				proxy(child, w, client, c, dest)
+				proxy(child, w, client, c)
 			}()
 		}
 	}()
@@ -306,7 +365,7 @@ func (m *Manager) serveOnce(ctx context.Context, w *worker) error {
 	}
 	end()
 	ln.Close()
-	client.Close()
+	path.Close()
 	<-exited
 	copies.Wait()
 	return err
@@ -347,7 +406,8 @@ func (c counter) Write(p []byte) (int, error) {
 	c.n.Add(int64(n))
 	return n, e
 }
-func proxy(ctx context.Context, w *worker, client *ssh.Client, local net.Conn, port int) {
+func proxy(ctx context.Context, w *worker, client *ssh.Client, local net.Conn) {
+	port := w.rule.TargetPort
 	defer local.Close()
 	dialCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	remote, err := client.DialContext(dialCtx, "tcp", net.JoinHostPort(w.rule.TargetHost, strconv.Itoa(port)))

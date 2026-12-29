@@ -49,7 +49,7 @@ func TestBatchCommitAtomic(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	app := newApp(store, "127.0.0.1:18443", "", "")
+	app := newApp(store, "127.0.0.1:18443", "")
 	app.sessions["test"] = time.Now().Add(time.Hour)
 	h := app.handler()
 	post := func(b mappingBatch, auth bool) *httptest.ResponseRecorder {
@@ -71,7 +71,7 @@ func TestBatchCommitAtomic(t *testing.T) {
 	if r := post(base, true); r.Code != 200 || !strings.Contains(r.Body.String(), `"saved":false`) {
 		t.Fatal(r.Code, r.Body)
 	}
-	for _, suffix := range []string{"23306 db:5555", "18443 db:1234", "22 db:3306", "18081 db:3306", "6377 /bad:6379", "0.0.0.0:3333 db:1234", "not a valid mapping"} {
+	for _, suffix := range []string{"23306 db:5555", "18443 db:1234", "22 db:3306", "6377 /bad:6379", "0.0.0.0:3333 db:1234", "not a valid mapping"} {
 		b := base
 		b.Rows += suffix
 		b.Commit = true

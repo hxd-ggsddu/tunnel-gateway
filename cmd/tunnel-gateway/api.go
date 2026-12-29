@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -26,19 +27,19 @@ type failedLogin struct {
 	until time.Time
 }
 type App struct {
-	store                  *Store
-	web, router, tokenPath string
-	manager                *Manager
-	changes                sync.Mutex
-	auth                   sync.Mutex
-	sessions               map[string]time.Time
-	failures               map[string]failedLogin
-	authLimit              chan struct{}
-	probes                 chan struct{}
+	store                     *Store
+	web, publicWeb, tokenPath string
+	manager                   *Manager
+	changes                   sync.Mutex
+	auth                      sync.Mutex
+	sessions                  map[string]time.Time
+	failures                  map[string]failedLogin
+	authLimit                 chan struct{}
+	probes                    chan struct{}
 }
 
-func newApp(s *Store, web, router, token string) *App {
-	return &App{store: s, web: web, router: router, tokenPath: token, manager: newManager(s, web, router), sessions: map[string]time.Time{}, failures: map[string]failedLogin{}, authLimit: make(chan struct{}, 3), probes: make(chan struct{}, 4)}
+func newApp(s *Store, web, token string) *App {
+	return &App{store: s, web: web, tokenPath: token, manager: newManager(s, web), sessions: map[string]time.Time{}, failures: map[string]failedLogin{}, authLimit: make(chan struct{}, 3), probes: make(chan struct{}, 4)}
 }
 func jsonOut(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -126,12 +127,12 @@ func (a *App) handler() http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		if r.Host != a.web {
+		if r.Host != a.web && (a.publicWeb == "" || r.Host != a.publicWeb) {
 			fail(w, 421, "请使用安装脚本给出的管理 IP 和端口")
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
-			if origin := r.Header.Get("Origin"); origin != "" && origin != "https://"+a.web {
+			if origins := r.Header.Values("Origin"); len(origins) > 0 && (len(origins) != 1 || origins[0] != "https://"+r.Host) {
 				fail(w, 403, "拒绝跨站请求")
 				return
 			}
@@ -261,8 +262,11 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(tunnels, func(v, u LiveTunnel) int { return strings.Compare(u.Updated, v.Updated) })
 	host, _, _ := net.SplitHostPort(a.web)
 	source, _, _ := net.SplitHostPort(r.RemoteAddr)
-	_, e := os.Stat(a.router)
-	jsonOut(w, 200, map[string]any{"username": cfg.Admin.Username, "servers": servers, "tunnels": tunnels, "hosts": localHosts(), "gateway": host, "source": source, "wholeAvailable": e == nil, "version": version})
+	// A public management client is not an eligible business source.
+	if _, err := sourceList(source); err != nil {
+		source = ""
+	}
+	jsonOut(w, 200, map[string]any{"username": cfg.Admin.Username, "servers": servers, "tunnels": tunnels, "hosts": localHosts(), "gateway": host, "source": source, "version": version})
 }
 func (a *App) probe(w http.ResponseWriter, r *http.Request) {
 	select {
@@ -273,13 +277,18 @@ func (a *App) probe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	cfg := a.store.snapshot()
 	if id != "" {
-		srv, found := a.store.snapshot().Servers[id]
-		if !found {
+		if _, found := cfg.Servers[id]; !found {
 			fail(w, 404, "服务器不存在")
 			return
 		}
-		client, err := connect(r.Context(), a.store, srv)
+		route, err := cfg.sshRoute(id)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		client, err := connectRoute(r.Context(), a.store, route, nil)
 		if err != nil {
 			fail(w, 502, err.Error())
 			return
@@ -290,8 +299,9 @@ func (a *App) probe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Host string `json:"host"`
-		Port int    `json:"port"`
+		Host         string `json:"host"`
+		Port         int    `json:"port"`
+		JumpServerID string `json:"jumpServerId"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -300,15 +310,26 @@ func (a *App) probe(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请先填写 SSH 地址和端口")
 		return
 	}
+	var route []Server
+	if input.JumpServerID != "" {
+		var err error
+		route, err = cfg.sshRoute(input.JumpServerID)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	}
+	endpoint := Endpoint{Host: input.Host, Port: input.Port}
+	route = append(route, Server{ServerView: ServerView{Endpoint: endpoint}})
 	var fp string
-	_, err := dialSSH(r.Context(), Endpoint{Host: input.Host, Port: input.Port}, nil, &fp)
+	_, err := connectRoute(r.Context(), a.store, route, &fp)
 	if err != nil || fp == "" {
 		detail := "SSH 服务没有返回主机密钥"
 		if err != nil {
 			detail = err.Error()
 		}
 		log.Printf("读取 SSH 主机指纹失败 %s %s", address(input.Host, input.Port), detail)
-		fail(w, http.StatusBadGateway, "无法读取主机指纹。"+detail+"。此步骤未发送账号或密码。")
+		fail(w, http.StatusBadGateway, "无法读取主机指纹。"+detail+"。向目标 SSH 服务器未发送账号或密码。")
 		return
 	}
 	audit(r, "读取 SSH 主机指纹", address(input.Host, input.Port))
@@ -321,20 +342,13 @@ func (a *App) validateEntry(t Tunnel, cfg Config) error {
 	if err := t.validate(cfg, a.web); err != nil || !t.Enabled {
 		return err
 	}
-	p := t.ListenPort
-	if t.Mode == "host" {
-		if _, err := os.Stat(a.router); err != nil {
-			return fmt.Errorf("整机转发需要启动 tunnel-gateway-route 服务")
-		}
-		p = relayPort
-	}
 	old, found := cfg.Tunnels[t.ID]
-	if found && old.Enabled && old.Mode == t.Mode && old.ListenHost == t.ListenHost && old.ListenPort == t.ListenPort {
+	if found && old.Enabled && old.ListenHost == t.ListenHost && old.ListenPort == t.ListenPort {
 		return nil
 	}
-	test, err := net.Listen("tcp4", address(t.ListenHost, p))
+	test, err := net.Listen("tcp4", address(t.ListenHost, t.ListenPort))
 	if err != nil {
-		return fmt.Errorf("无法监听 %s，请检查端口占用或权限", address(t.ListenHost, p))
+		return fmt.Errorf("无法监听 %s，请检查端口占用或权限", address(t.ListenHost, t.ListenPort))
 	}
 	return test.Close()
 }
@@ -354,6 +368,12 @@ func (a *App) mutate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == "DELETE" {
+			for _, child := range cfg.Servers {
+				if child.JumpServerID == id {
+					fail(w, 409, fmt.Sprintf("「%s」正在使用这台跳板机，请先修改其上级跳板机", child.Name))
+					return
+				}
+			}
 			for _, t := range cfg.Tunnels {
 				if t.ServerID == id {
 					fail(w, 409, fmt.Sprintf("请先移除关联隧道「%s」", t.Name))
@@ -375,6 +395,16 @@ func (a *App) mutate(w http.ResponseWriter, r *http.Request) {
 			e.Username = strings.TrimSpace(e.Username)
 			e.Fingerprint = strings.TrimSpace(e.Fingerprint)
 			if err := e.validate(); err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			if created {
+				id = "s_" + randomToken(12)
+			}
+			view := ServerView{Endpoint: e, ID: id, Updated: now}
+			cfg.Servers = maps.Clone(cfg.Servers)
+			cfg.Servers[id] = Server{ServerView: view}
+			if _, err := cfg.sshRoute(id); err != nil {
 				fail(w, 400, err.Error())
 				return
 			}
@@ -403,10 +433,6 @@ func (a *App) mutate(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, err.Error())
 				return
 			}
-			if created {
-				id = "s_" + randomToken(12)
-			}
-			view := ServerView{Endpoint: e, ID: id, Updated: now}
 			encrypted := a.store.seal(view, cred)
 			change = func(c *Config) error { c.Servers[id] = Server{view, encrypted}; return nil }
 		}
@@ -438,8 +464,8 @@ func (a *App) mutate(w http.ResponseWriter, r *http.Request) {
 			}
 			rule.Name = strings.TrimSpace(rule.Name)
 			rule.TargetHost = strings.TrimSpace(rule.TargetHost)
-			if rule.Mode == "single" {
-				rule.Exclude = ""
+			if rule.Mode == "" {
+				rule.Mode = "single"
 			}
 			t := Tunnel{rule, id, now}
 			if err := a.validateEntry(t, cfg); err != nil {

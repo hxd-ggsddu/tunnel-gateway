@@ -15,6 +15,9 @@ dir=$(mktemp -d /tmp/tg-suite.XXXXXXXX)
 chmod 755 "$dir"
 cp "$2" "$dir/gw"
 cp "$(dirname "$0")/integration.py" "$dir/"
+if [[ ${TG_JUMP:-} == 1 ]]; then
+ cp "$(dirname "$0")/jump.py" "$dir/"
+fi
 if [[ ${TG_MULTIPLE:-} == 1 ]]; then
  cp "$(dirname "$0")/multiple_targets.py" "$dir/"
  cp "$(dirname "$0")/../docs/示例-Windows本机.txt" "$dir/loopback.txt"
@@ -71,6 +74,50 @@ ip link set b0 up
 ip link set b1 netns "$backend"
 nsenter -t "$backend" -n ip addr add 10.72.0.2/24 dev b1
 nsenter -t "$backend" -n ip link set b1 up
+if [[ ${TG_JUMP:-} == 1 ]]; then
+ # Separate loopback interfaces ensure that a local connection cannot
+ # accidentally reach the SSH listener on the jump server.
+ unshare --net sleep 300 & jump=$!
+ init_netns "$jump"
+ export TG_JUMP_NS="$jump"
+ ip link add j0 type veth peer name j1
+ ip link set j1 netns "$jump"
+ ip addr add 10.75.0.1/24 dev j0
+ ip link set j0 up
+ nsenter -t "$jump" -n ip addr add 10.75.0.2/24 dev j1
+ nsenter -t "$jump" -n ip link set j1 up
+ ip link add j2 type veth peer name j3
+ ip link set j2 netns "$jump"
+ ip link set j3 netns "$backend"
+ nsenter -t "$jump" -n ip addr add 10.76.0.1/24 dev j2
+ nsenter -t "$jump" -n ip link set j2 up
+ nsenter -t "$backend" -n ip addr add 10.76.0.2/24 dev j3
+ nsenter -t "$backend" -n ip link set j3 up
+ ssh-keygen -q -t ed25519 -N '' -f secrets/jump-host
+ ssh-keygen -q -t ed25519 -N '' -f secrets/jump-key
+ printf '[10.76.0.1]:2222 %s\n' "$(cat secrets/jump-host.pub)" > secrets/known_hosts
+ cat >jump.conf <<EOF
+ListenAddress 10.75.0.2
+ListenAddress 10.76.0.1
+Port 2222
+PidFile $dir/jump.pid
+HostKey $dir/secrets/jump-host
+AuthorizedKeysFile $dir/secrets/jump-key.pub
+UsePAM yes
+AllowUsers nobody
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+StrictModes no
+PermitRootLogin no
+AllowTcpForwarding yes
+GatewayPorts no
+PermitListen 127.0.0.1:42222
+PermitOpen 127.0.0.1:42222
+MaxSessions 0
+LogLevel ERROR
+EOF
+fi
 allowed="127.0.0.1:3306 127.0.0.1:6379 127.0.0.1:8091 127.0.0.1:4444 127.0.0.1:2223"
 if [[ ${TG_MULTIPLE:-} == 1 ]]; then
  # No default route or connection to an external interface in this namespace.

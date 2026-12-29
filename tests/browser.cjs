@@ -44,9 +44,27 @@ const run=async()=>{
   await page.fill('#s-fp','SHA256:'+'A'.repeat(43));await page.check('#s-trust');
   await page.click('#server-form .primary');await page.waitForSelector('#rows tr');
  }
+ await page.click('#add');
+ const jump=await page.locator('#s-jump option').last().getAttribute('value');
+ assert(jump);
+ await page.selectOption('#s-jump',jump);
+ await page.fill('#s-name','内网 SSH');await page.fill('#s-host','127.0.0.1');await page.fill('#s-port','42222');
+ await page.fill('#s-user','lab');
+ await page.fill('#s-fp','SHA256:'+'B'.repeat(43));await page.check('#s-trust');
+ await page.waitForSelector('#notice',{state:'hidden'});
+ await pic('jump-server');await audit('jump-server');
+ await page.setViewportSize({width:390,height:844});
+ await page.waitForSelector('#jump-note');
+ assert(await page.evaluate(()=>document.querySelector('#server').scrollWidth<=document.querySelector('#server').clientWidth));
+ await pic('jump-mobile');await audit('jump-mobile');
+ await page.setViewportSize({width:1400,height:900});
+ await page.fill('#s-pass',randomBytes(24).toString('hex'));
+ await page.click('#server-form .primary');
+ await page.waitForSelector('#rows tr:nth-child(2)');
  await page.click('[data-page=tunnels]');
  if((await page.locator('#rows tr').count())===0){
   await page.click('#add');await page.fill('#t-name','数据库 · 内网测试');
+  assert.match(await page.locator('#preview').textContent(),/集成测试机 → 内网 SSH/);
   await page.fill('#t-target','10.81.0.11');await page.fill('#t-port','33306');await page.fill('#t-dest','3306');await page.uncheck('#t-enabled');
   await pic('form');await audit('form');
   await page.click('#tunnel-form .primary');await page.waitForSelector('#rows tr');
@@ -84,6 +102,7 @@ const run=async()=>{
  const pairs='13306\t10.81.0.11:3306\n16379\t10.81.0.11:6379\n23306\t10.81.0.12:3306\n26379\t10.81.0.12:6379';
  await page.fill('#b-rows',pairs);await page.uncheck('#b-enabled');
  await page.click('#b-apply');await page.waitForSelector('#b-review');
+ assert.match(await page.locator('#b-overview').textContent(),/集成测试机 → 内网 SSH/);
  assert.equal(await page.locator('#b-list li').count(),4);
  assert.equal(await page.locator('#rows tr').count(),0);
  assert.equal(await page.evaluate(()=>document.activeElement.id),'b-heading');
@@ -106,7 +125,11 @@ const run=async()=>{
  }
  await page.waitForSelector('#empty');
  console.log('UI: batch field errors, preview, focus, mobile back/edit + save and delete passed');
- await page.click('[data-page=servers]');await page.click('[data-action=delete]');await page.click('#accept');await page.waitForSelector('#empty');
+ await page.click('[data-page=servers]');
+ await page.locator('#rows tr').filter({hasText:'内网 SSH'}).locator('[data-action=delete]').click();
+ await page.click('#accept');
+ await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===1);
+ await page.click('[data-action=delete]');await page.click('#accept');await page.waitForSelector('#empty');
  assert.deepEqual(problems,[]);
  console.log('UI: setup/login/server/tunnel/filter/edit/escape/details/help/mobile/logout/delete passed');
  }finally{server.kill();await browser.close();fs.rmSync(dir,{recursive:true,force:true})}

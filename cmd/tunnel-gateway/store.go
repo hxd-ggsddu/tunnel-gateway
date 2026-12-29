@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net"
 	"net/netip"
@@ -33,6 +34,9 @@ type Endpoint struct {
 	Username    string `json:"username"`
 	AuthType    string `json:"authType"`
 	Fingerprint string `json:"fingerprint"`
+	// ServerView is authenticated along with the credentials. Keep the exact
+	// pre-1.2 encoding when there is no jump server.
+	JumpServerID string `json:"jumpServerId,omitempty"`
 }
 type ServerView struct {
 	Endpoint
@@ -57,7 +61,6 @@ type Rule struct {
 	TargetPort int    `json:"targetPort"`
 	Mode       string `json:"mode"`
 	Sources    string `json:"sources"`
-	Exclude    string `json:"exclude"`
 	Enabled    bool   `json:"enabled"`
 }
 type Tunnel struct {
@@ -71,6 +74,30 @@ type Config struct {
 	Servers map[string]Server `json:"servers"`
 	Tunnels map[string]Tunnel `json:"tunnels"`
 }
+
+// sshRoute follows saved IDs back to the gateway, then returns an immutable
+// snapshot in dial order. A broken reference must never fall back to direct TCP.
+func (c Config) sshRoute(id string) ([]Server, error) {
+	seen := make(map[string]bool)
+	var route []Server
+	for {
+		if seen[id] {
+			return nil, errors.New("跳板机不能指向自身或形成循环，请重新选择上级跳板机")
+		}
+		v, found := c.Servers[id]
+		if id == "" || !found {
+			return nil, errors.New("SSH 服务器或上级跳板机不存在，请刷新后重新选择")
+		}
+		seen[id] = true
+		route = append(route, v)
+		if v.JumpServerID == "" {
+			slices.Reverse(route)
+			return route, nil
+		}
+		id = v.JumpServerID
+	}
+}
+
 type Store struct {
 	mu     sync.RWMutex
 	path   string
@@ -143,6 +170,32 @@ func newStore(dir string) (*Store, error) {
 		if _, e := s.open(v); e != nil {
 			return nil, fmt.Errorf("无法读取服务器 %s 的凭据，请核对主密钥", id)
 		}
+		if _, e := s.cfg.sshRoute(id); e != nil {
+			return nil, e
+		}
+	}
+	// An old catch-all rule has no explicit endpoints. Preserve the original
+	// file for rollback and never turn such a rule into a listening socket.
+	retired := 0
+	for id, t := range s.cfg.Tunnels {
+		if t.Mode == "host" {
+			delete(s.cfg.Tunnels, id)
+			retired++
+		}
+	}
+	if retired > 0 {
+		backup := s.path + ".before-" + version + "-" + randomToken(8) + ".bak"
+		if err := writeFile(backup, b); err != nil {
+			return nil, err
+		}
+		data, err := json.MarshalIndent(s.cfg, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if err := writeFile(s.path, data); err != nil {
+			return nil, err
+		}
+		log.Printf("已移除 %d 条旧版非单端口规则，原配置已备份至 %s", retired, backup)
 	}
 	return s, nil
 }
@@ -295,18 +348,6 @@ func sourceAllowed(sources []netip.Prefix, ip netip.Addr) bool {
 	}
 	return false
 }
-func ports(raw string) ([]int, error) {
-	var out []int
-	for _, str := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '，' || unicode.IsSpace(r) }) {
-		n, err := strconv.Atoi(str)
-		if err != nil || !validPort(n) || len(out) >= 128 {
-			return nil, errors.New("保留端口请使用 1 到 65535 的整数，用逗号分隔，最多 128 个")
-		}
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return slices.Compact(out), nil
-}
 func (t Tunnel) validate(cfg Config, web string) error {
 	if !validName(t.Name) || !validHost(t.TargetHost) {
 		return errors.New("请填写隧道名称和有效的目标主机")
@@ -317,50 +358,23 @@ func (t Tunnel) validate(cfg Config, web string) error {
 	if !slices.Contains(localHosts(), t.ListenHost) {
 		return errors.New("请选择 Linux 上已配置的内网 IPv4 地址")
 	}
-	if len(t.Sources) > 1024 || len(t.Exclude) > 1024 {
-		return errors.New("来源或保留端口字段过长")
+	if len(t.Sources) > 1024 {
+		return errors.New("来源字段过长")
 	}
 	if _, err := sourceList(t.Sources); err != nil {
 		return err
 	}
-	switch t.Mode {
-	case "single":
-		if !validPort(t.TargetPort) || !validPort(t.ListenPort) {
-			return errors.New("请填写 1 到 65535 之间的端口")
-		}
-		if t.ListenPort == 22 || t.ListenPort == relayPort || address(t.ListenHost, t.ListenPort) == web {
-			return errors.New("网关 SSH、管理或内部中继端口已保留")
-		}
-	case "host":
-		ip, _ := netip.ParseAddr(t.ListenHost)
-		if !ip.IsPrivate() {
-			return errors.New("整机转发需要选择 Linux 上的内网 IPv4 地址")
-		}
-		if t.ListenPort != 0 || t.TargetPort != 0 {
-			return errors.New("整机转发不需要指定端口")
-		}
-		if _, err := ports(t.Exclude); err != nil {
-			return err
-		}
-	default:
-		return errors.New("不支持该转发模式")
+	if t.Mode != "single" {
+		return errors.New("仅支持指定端口映射")
+	}
+	if !validPort(t.TargetPort) || !validPort(t.ListenPort) {
+		return errors.New("请填写 1 到 65535 之间的端口")
+	}
+	if t.ListenPort == 22 || address(t.ListenHost, t.ListenPort) == web {
+		return errors.New("网关 SSH 或管理端口已保留")
 	}
 	for _, o := range cfg.Tunnels {
 		if o.ID == t.ID || o.ListenHost != t.ListenHost {
-			continue
-		}
-		if o.Mode == "host" && t.Mode == "host" {
-			return fmt.Errorf("该 IP 已有整机隧道「%s」，请选择其他内网 IP", o.Name)
-		}
-		if o.Mode == "host" || t.Mode == "host" {
-			whole, one := o, t
-			if t.Mode == "host" {
-				whole, one = t, o
-			}
-			excluded, _ := ports(whole.Exclude)
-			if !slices.Contains(excluded, one.ListenPort) {
-				return fmt.Errorf("该 IP 同时用于整机和单端口模式，请先在整机隧道「%s」的额外保留端口中加入 %d", whole.Name, one.ListenPort)
-			}
 			continue
 		}
 		if o.ListenPort == t.ListenPort {

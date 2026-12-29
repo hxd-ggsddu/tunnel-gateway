@@ -32,7 +32,6 @@ for target,cpu in [('x64','amd64'),('arm64','arm64')]:
       'ARCH':(target+'\n').encode(),
       'bin/tunnel-gateway':binary.read_bytes(),
       'systemd/tunnel-gateway.service':src('systemd/tunnel-gateway.service'),
-      'systemd/tunnel-gateway-route.service':src('systemd/tunnel-gateway-route.service'),
       'install.sh':src('scripts/install.sh'),
       'tunnel-gatewayctl':src('scripts/tunnel-gatewayctl'),
       'README.md':src('README.md'),

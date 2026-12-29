@@ -103,7 +103,7 @@ func TestFingerprintAPIStages(t *testing.T) {
 		t.Fatal(err)
 	}
 	const admin = "127.0.0.1:18443"
-	a := newApp(store, admin, "", "")
+	a := newApp(store, admin, "")
 	a.sessions["fixture"] = time.Now().Add(time.Minute)
 	h := a.handler()
 	request := func(ctx context.Context, port int, want int) map[string]string {

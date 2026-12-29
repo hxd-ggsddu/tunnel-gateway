@@ -21,7 +21,7 @@ with Echo((sys.argv[1],int(sys.argv[2])),Endpoint) as s:
 def check(api, sid, start, connect, ready, gateway, targets, restart):
     assert gateway == '10.80.0.10'
     assert len(targets)==2
-    assert not api('state')['wholeAvailable']
+    assert 'wholeAvailable' not in api('state')
     for host, pid in zip(('10.81.0.11','10.81.0.12'),targets):
         assert os.readlink(f'/proc/{pid}/ns/net')!=os.readlink('/proc/self/ns/net')
         for port in [3306,6379]:

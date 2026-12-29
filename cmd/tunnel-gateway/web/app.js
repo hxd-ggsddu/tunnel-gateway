@@ -22,7 +22,12 @@ document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.da
 const esc = v => String(v??'').replace(/[<>&'"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]));
 const states = {ready:'运行中',retry:'重试中',error:'异常',connecting:'连接中',stopped:'已停止'};
 const titles = {tunnels:'隧道管理',servers:'SSH 服务器',help:'使用说明'};
-const setupCode=new URLSearchParams(location.hash.slice(1)).get('setup') || '';
+function parseSetupCode(value){
+ const text=value.trim();
+ if(!text.includes('#'))return text;
+ return new URLSearchParams(text.slice(text.indexOf('#')+1)).get('setup')||''
+}
+let setupCode=parseSetupCode(location.hash);
 if (location.hash) history.replaceState(null,'',location.pathname);
 let data, page='tunnels', setup=false, timer, token=sessionStorage.getItem('tg')||'', tick, serverId, tunnelId, nextTunnel=false, sequence=0;
 const visible=(id,on)=>$(id).hidden=!on;
@@ -43,13 +48,13 @@ async function api(path,method='GET',body={}){
  const options={method,headers,cache:'no-store',credentials:'omit'};
  if(method!=='GET'){headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
  const controller=new AbortController();options.signal=controller.signal;
- const timeout=setTimeout(()=>controller.abort(),25000);
+ const timeout=setTimeout(()=>controller.abort(),35000);
  try{
   const r=await fetch('/api/'+path,options);
   if(r.status===401 && token && path!=='login'){logout();throw new Error('登录已过期')}
   let result={};
   try{result=await r.json()}catch{throw new Error('管理服务未返回有效数据')}
-  if(!r.ok)throw Object.assign(new Error(result.error||'操作失败，HTTP '+r.status),{field:result.field});
+  if(!r.ok)throw Object.assign(new Error(result.error||'操作失败，HTTP '+r.status),{field:result.field,status:r.status});
   return result;
  }catch(e){
   if(e.name==='AbortError') throw new Error('请求超时，请检查网络后刷新');
@@ -89,9 +94,15 @@ $('account').addEventListener('submit',e=>{
  if(setup&&$('again').value!==$('pass').value){setText('auth-error','两次输入的密码不一致');$('again').focus();return}
  busy(e.submitter||$('account').querySelector('[type=submit]'),async()=>{
   try{
-   const res=await api(setup?'setup':'login','POST',{username:$('name').value.trim(),password:$('pass').value,token:setup?(setupCode||$('code').value.trim()):''});
+   const res=await api(setup?'setup':'login','POST',{username:$('name').value.trim(),password:$('pass').value,token:setup?(setupCode||parseSetupCode($('code').value)):''});
    token=res.token;sessionStorage.setItem('tg',token);$('account').reset();await enter()
-  }catch(err){setText('auth-error',err.message)}
+  }catch(err){
+   if(setup && err.status===403){
+    setupCode='';visible('code-box',true);
+    $('code').required=true;$('code').value='';$('code').focus();
+    setText('auth-error','初始化码无效。请在服务器运行 sudo tunnel-gatewayctl info，粘贴最新的首次设置链接或初始化码。')
+   }else setText('auth-error',err.message)
+  }
  });
 });
 $('logout').addEventListener('click',async()=>{try{await api('logout','POST')}finally{logout()}});
@@ -135,9 +146,21 @@ document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',(
 $('search').addEventListener('input',render);$('filter').addEventListener('change',render);
 $('refresh').addEventListener('click',e=>busy(e.currentTarget,async()=>{try{await refresh();notice('列表已更新')}catch(err){notice(err.message,true)}}));
 const serverFor=id=>data.servers.find(s=>s.id===id);
+function serverPath(id){
+ const path=[],seen=new Set();
+ while(id&&!seen.has(id)){
+  const s=serverFor(id);
+  if(!s)break;
+  seen.add(id);path.unshift(s);id=s.jumpServerId
+ }
+ return path
+}
+const pathLabel=id=>serverPath(id).map(s=>s.name).join(' → ');
+const sshLabel=s=>s.name+' · '+s.host+':'+s.port+(s.jumpServerId?'（经 '+pathLabel(s.jumpServerId)+'）':'');
+const serverOptions=()=>data.servers.map(s=>new Option(sshLabel(s),s.id));
 const tunnelFor=id=>data.tunnels.find(t=>t.id===id);
-const entry=t=>t.listenHost+(t.mode==='host'?'':':'+t.listenPort);
-const target=t=>t.targetHost+(t.mode==='host'?'':':'+t.targetPort);
+const entry=t=>t.listenHost+':'+t.listenPort;
+const target=t=>t.targetHost+':'+t.targetPort;
 const button=(r,action,label,cls='',html='')=>'<button type="button" data-id="'+esc(r.id)+'" data-action="'+action+'" class="'+cls+'" aria-label="'+esc(label+' '+r.name)+'">'+(html||label)+'</button>';
 const sub=text=>'<small>'+esc(text)+'</small>';
 const cell=(title,html)=>'<td data-label="'+title+'">'+html+'</td>';
@@ -145,10 +168,10 @@ const mono=v=>'<span class="mono">'+esc(v)+'</span>';
 const operations=html=>cell('操作','<div class="ops">'+html+'</div>');
 const remove=r=>button(r,'delete','删除','icon remove',icon('delete'));
 function tunnelRow(t){
- const whole=t.mode==='host',from=entry(t),to=target(t);
- return '<tr><th scope="row">'+button(t,'inspect','查看','link',esc(t.name))+sub(whole?'整机同端口':'单端口映射')+'</th>'+
-  cell('网关入口',mono(from)+button(t,'copy','复制入口','copy',icon('copy'))+sub(whole?'原 TCP 端口':'TCP'))+
-  cell('目标主机',mono(to)+sub(serverFor(t.serverId)?.name||''))+
+ const from=entry(t),to=target(t);
+ return '<tr><th scope="row">'+button(t,'inspect','查看','link',esc(t.name))+sub('单端口映射')+'</th>'+
+  cell('网关入口',mono(from)+button(t,'copy','复制入口','copy',icon('copy'))+sub('TCP'))+
+  cell('目标主机',mono(to)+sub(pathLabel(t.serverId)))+
   cell('状态','<span class="pill '+esc(t.state)+'">'+esc(states[t.state])+'</span>'+(t.message?'<small class="warning">'+esc(t.message)+'</small>':''))+
   cell('当前连接',mono(t.connections))+
   operations((t.enabled?button(t,'stop','停止'):button(t,'start','启动'))+(t.enabled?button(t,'restart','重连'):'')+button(t,'edit','编辑')+remove(t))+'</tr>';
@@ -156,7 +179,7 @@ function tunnelRow(t){
 function serverRow(s){
  const attached=data.tunnels.filter(t=>t.serverId===s.id).length;
  return '<tr><th scope="row">'+esc(s.name)+sub(s.username)+'</th>'+
-  cell('SSH 地址',mono(s.host+':'+s.port))+
+  cell('SSH 地址',mono(s.host+':'+s.port)+sub(s.jumpServerId?'经 '+pathLabel(s.jumpServerId):'网关直连'))+
   cell('认证方式',s.authType==='password'?'密码':'私钥')+
   cell('主机指纹',button(s,'finger','查看指纹','link',mono(s.fingerprint.slice(0,15)+'…')))+
   cell('关联隧道',String(attached))+
@@ -170,7 +193,7 @@ function render(){
  $('metrics').innerHTML=metrics.map(([name,n])=>'<div><dt>'+name+'</dt><dd>'+n+'</dd></div>').join('');
  if(page==='help')return;
  const isT=page==='tunnels',items=data[page],q=$('search').value.trim().toLowerCase(),status=$('filter').value;
- const filtered=items.filter(i=>(!status||i.state===status)&&(isT?[i.name,entry(i),target(i),serverFor(i.serverId)?.name,i.sources]:[i.name,i.host,i.port,i.username]).join(' ').toLowerCase().includes(q));
+ const filtered=items.filter(i=>(!status||i.state===status)&&(isT?[i.name,entry(i),target(i),pathLabel(i.serverId),i.sources]:[i.name,i.host,i.port,i.username,pathLabel(i.jumpServerId)]).join(' ').toLowerCase().includes(q));
  const labels=isT?['隧道名称','网关入口','目标 / SSH 服务器','状态','当前连接','操作']:['服务器 / 用户名','SSH 地址','认证方式','主机指纹','关联隧道','操作'];
  setText('caption',isT?'隧道转发列表':'SSH 服务器列表');
  $('thead').innerHTML='<tr>'+labels.map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr>';
@@ -204,8 +227,7 @@ function inspect(title,rows){
 }
 const size=n=>n<1024?n+' B':n<1024**2?(n/1024).toFixed(1)+' KiB':(n/(1024**2)).toFixed(2)+' MiB';
 function details(t){
- const rows=[['网关入口',entry(t)+(t.mode==='host'?'（原 TCP 端口）':'')],['目标主机',target(t)],['SSH 服务器',serverFor(t.serverId)?.name],['允许来源',t.sources],['当前状态',states[t.state]],['当前连接',t.connections],['重试次数',t.retries],['本次上传',size(t.uploaded)],['本次下载',size(t.downloaded)]];
- if(t.mode==='host')rows.push(['保留端口',t.reserved?.join(', ')||t.exclude||'启动后自动检测']);
+ const rows=[['网关入口',entry(t)],['SSH 路径',pathLabel(t.serverId)],['目标主机',target(t)],['允许来源',t.sources],['当前状态',states[t.state]],['当前连接',t.connections],['重试次数',t.retries],['本次上传',size(t.uploaded)],['本次下载',size(t.downloaded)]];
  if(t.message)rows.push(['最近提示',t.message]);
  inspect(t.name,rows)
 }
@@ -215,7 +237,7 @@ $('rows').addEventListener('click',ev=>{
  const {id,action}=b.dataset,isT=page==='tunnels',item=isT?tunnelFor(id):serverFor(id);
  if(!item)return;
  if(action==='inspect')return details(item);
- if(action==='finger')return inspect(item.name,[['SSH 地址',item.host+':'+item.port],['主机指纹',item.fingerprint]]);
+ if(action==='finger')return inspect(item.name,[['SSH 路径',pathLabel(item.id)],['SSH 地址',item.host+':'+item.port],['主机指纹',item.fingerprint]]);
  if(action==='edit')return isT?editTunnel(item):editServer(item);
  if(action==='new')return editTunnel(null,id);
  if(action==='copy'){
@@ -262,34 +284,50 @@ function keyMode(){
  $('s-key').required=key&&!serverId;
  $('s-pass').required=!key&&!serverId
 }
+let probeRevision=0;
+function jumpNote(){
+ const jump=serverFor($('s-jump').value);
+ visible('jump-note',!!jump);
+ setText('jump-note',jump?'由「'+jump.name+'」连接下方 SSH 地址，127.0.0.1 指这台跳板机。请填写下一级服务器的凭据并核对它的指纹。':'')
+}
 function editServer(s=null,thenTunnel=false){
  nextTunnel=thenTunnel;
  serverId=s?.id||'';
  const f=$('server-form');
  f.reset();dialogError(f,'');
  setText('server-title',s?'编辑 SSH 服务器':thenTunnel?'先添加 SSH 服务器':'新增 SSH 服务器');
- if(s)fields(f,s,['name','host','port','username','authType','fingerprint']);
+ const parents=data.servers.filter(p=>!serverId||!serverPath(p.id).some(hop=>hop.id===serverId));
+ $('s-jump').replaceChildren(new Option('无（网关直连）',''),...parents.map(p=>new Option(sshLabel(p),p.id)));
+ if(s)fields(f,s,['name','host','port','username','authType','fingerprint','jumpServerId']);
+ jumpNote();
  visible('s-keep',!!s);
  $('s-trust').checked=!!s;
  showFingerprint();keyMode();$('server').showModal()
 }
-$('server').addEventListener('close',()=>$('server-form').reset());
+$('server').addEventListener('close',()=>{probeRevision++;$('server-form').reset()});
 $('s-type').addEventListener('change',keyMode);
-for(const id of ['s-host','s-port','s-fp'])$(id).addEventListener('input',()=>{
+function invalidateFingerprint(clear){
+ probeRevision++;
+ dialogError($('server-form'),'');
  $('s-trust').checked=false;
- if(id!=='s-fp')$('s-fp').value='';showFingerprint()
-});
+ if(clear)$('s-fp').value='';
+ showFingerprint()
+}
+for(const id of ['s-host','s-port','s-fp'])$(id).addEventListener('input',()=>invalidateFingerprint(id!=='s-fp'));
+$('s-jump').addEventListener('change',()=>{invalidateFingerprint(true);jumpNote()});
 $('probe').addEventListener('click',e=>busy(e.currentTarget,async()=>{
- const f=$('server-form'),host=$('s-host').value.trim(),port=+$('s-port').value;
+ const f=$('server-form'),host=$('s-host').value.trim(),port=+$('s-port').value,jumpServerId=$('s-jump').value;
  if(!$('s-host').reportValidity()||!$('s-port').reportValidity())return;
- dialogError(f,'');$('s-trust').checked=false;setText('probe','读取中…');
+ invalidateFingerprint(true);
+ const revision=probeRevision;
+ setText('probe','读取中…');
  try{
-  const res=await api('fingerprint','POST',{host,port});
-  if($('server').open&&host===$('s-host').value.trim()&&port===+$('s-port').value){
+  const res=await api('fingerprint','POST',{host,port,jumpServerId});
+  if($('server').open&&revision===probeRevision){
    $('s-fp').value=res.fingerprint;showFingerprint();
    $('s-fp').focus();$('s-fp').select()
   }
- }catch(err){dialogError(f,err.message)}finally{setText('probe','读取指纹')}
+ }catch(err){if(revision===probeRevision)dialogError(f,err.message)}finally{setText('probe','读取指纹')}
 }));
 
 
@@ -321,30 +359,23 @@ function editTunnel(t=null,id=''){
  tunnelId=t?.id||'';
  const f=$('tunnel-form');f.reset();dialogError(f,'');
  setText('tunnel-title',t?'编辑隧道':'新增隧道');
- $('t-server').replaceChildren(...data.servers.map(s=>new Option(s.name+' · '+s.host,s.id)));
+ $('t-server').replaceChildren(...serverOptions());
  $('t-ip').replaceChildren(...data.hosts.map(ip=>new Option(ip+(ip.startsWith('127.')?'（仅本机）':''),ip)));
  $('t-ip').value=data.gateway;
  $('t-sources').value=data.source;
- setText('source-note',data.source.startsWith('127.')?'当前通过本机管理。共享给其他电脑时，请选择内网网关 IP，并在这里填入授权电脑的内网 IP。':'默认仅当前电脑。可填写 10.80.0.0/24 或多个内网 IP，用逗号分隔。');
+ setText('source-note',!data.source?'当前通过公网管理。请填写业务客户端的内网 IP 或网段，仅供网关本机使用时填写 127.0.0.1。':data.source.startsWith('127.')?'当前通过本机管理。共享给其他电脑时，请选择内网网关 IP，并在这里填入授权电脑的内网 IP。':'默认仅当前电脑。可填写 10.80.0.0/24 或多个内网 IP，用逗号分隔。');
  if(id)$('t-server').value=id;
  if(t){
-  fields(f,t,['name','serverId','listenHost','targetHost','sources','exclude']);
-  if(t.mode==='single')fields(f,t,['listenPort','targetPort']);
+  fields(f,t,['name','serverId','listenHost','targetHost','sources','listenPort','targetPort']);
   $('t-enabled').checked=t.enabled
  }
- const whole=t?t.mode==='host':data.wholeAvailable&&!data.gateway.startsWith('127.')&&!data.tunnels.some(row=>row.listenHost===data.gateway);
- $(whole?'mode-host':'mode-single').checked=true;
  preview();$('tunnel').showModal()
 }
 function preview(){
- const host=$('mode-host').checked;
- document.querySelectorAll('.single').forEach(el=>el.hidden=host);
- document.querySelectorAll('.host-only').forEach(el=>el.hidden=!host);
- $('t-port').required=$('t-dest').required=!host;
- $('t-port').disabled=$('t-dest').disabled=host;
- setText('mode-note',host?(data.wholeAvailable?'授权电脑可访问该目标的所有可达 TCP 服务，新增服务无需再配置。':'整机组件未运行，请安装 nftables 并启动路由组件，或选择单端口映射。'):'仅共享一个服务，可将入口端口改为不同的数字。');
- const src=host?'原端口':$('t-port').value||'入口端口',dest=host?'原端口':$('t-dest').value||'目标端口';
- setText('preview',$('t-ip').value+':'+src+'  →  '+($('t-target').value.trim()||'目标主机')+':'+dest)
+ const src=$('t-port').value||'入口端口',dest=$('t-dest').value||'目标端口';
+ const server=serverFor($('t-server').value);
+ const path=server?.jumpServerId?'SSH 路径  '+pathLabel(server.id)+'\n':'';
+ setText('preview',path+$('t-ip').value+':'+src+'  →  '+($('t-target').value.trim()||'目标主机')+':'+dest)
 }
 $('tunnel-form').addEventListener('input',preview);
 $('tunnel-form').addEventListener('submit',e=>{
@@ -352,7 +383,6 @@ $('tunnel-form').addEventListener('submit',e=>{
  const f=e.currentTarget,v=Object.fromEntries(new FormData(f));
  v.enabled=$('t-enabled').checked;
  v.listenPort=Number(v.listenPort||0);v.targetPort=Number(v.targetPort||0);
- if(v.mode==='single')v.exclude='';
  submit(f,tunnelId,'tunnels',v,()=>go('tunnels'))
 });
 
@@ -394,7 +424,7 @@ function batchReview(draft,rules){
  visible('b-fields',false);$('b-fields').disabled=true;
  visible('b-back',true);visible('b-cancel',false);visible('b-review',true);
  setText('b-heading','核对 '+rules.length+' 条单端口映射');
- setText('b-overview','经 '+serverFor(draft.serverId).name+' 转发，允许来源为 '+draft.sources+'。');
+ setText('b-overview','经 '+pathLabel(draft.serverId)+' 转发，允许来源为 '+draft.sources+'。');
  $('b-list').replaceChildren(...rules.map(rule=>{
   const li=document.createElement('li');
   const src=document.createElement('code'),dest=document.createElement('code');
@@ -410,7 +440,7 @@ $('batch-open').addEventListener('click',()=>{
  if(!data.servers.length||$('b-apply').disabled)return;
  batchSession++;
  batchForm.reset();batchEdit();
- $('b-server').replaceChildren(...data.servers.map(s=>new Option(s.name+' · '+s.host,s.id)));
+ $('b-server').replaceChildren(...serverOptions());
  $('b-host').replaceChildren(new Option('使用左列中的 IP',''),...data.hosts.map(ip=>new Option(ip+(ip.startsWith('127.')?'（仅本机）':''),ip)));
  $('b-sources').value=data.source.startsWith('127.')?'':data.source;
  batchDialog.showModal();

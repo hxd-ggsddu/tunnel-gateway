@@ -15,7 +15,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,27 +36,6 @@ func TestNetworks(t *testing.T) {
 	for addr, want := range map[string]bool{"10.1.0.5": true, "10.1.1.5": false, "172.31.0.1": true, "192.168.2.4": true, "192.168.2.5": false} {
 		if sourceAllowed(ps, netip.MustParseAddr(addr)) != want {
 			t.Error(addr)
-		}
-	}
-	for _, s := range []string{"-1", "0", "65536", "443-444", "443;", "invalid"} {
-		if _, e := ports(s); e == nil {
-			t.Error(s)
-		}
-	}
-	pp, err := ports("3306,80, 80，443")
-	if err != nil || !slices.Equal(pp, []int{80, 443, 3306}) {
-		t.Fatal(pp, err)
-	}
-}
-func TestListenerOwnership(t *testing.T) {
-	host := netip.MustParseAddr("10.71.0.10")
-	for raw, want := range map[string]bool{
-		"0100007F": false, "0A00470A": true, "00000000": true, "0B00470A": false,
-		"00000000000000000000000000000000": true, "0000000000000000FFFF00000A00470A": true,
-		"00000000000000000000000001000000": false,
-	} {
-		if ownsPort(raw, host) != want {
-			t.Error(raw)
 		}
 	}
 }
@@ -118,7 +96,7 @@ func TestAuthAndMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(file)
-	app := newApp(s, "127.0.0.1:18080", "", file)
+	app := newApp(s, "127.0.0.1:18080", file)
 	h := app.handler()
 	call := func(method, path, body, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "https://127.0.0.1:18080/api/"+path, strings.NewReader(body))
@@ -216,12 +194,15 @@ func TestSSHPassword(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	method, _ := authMethod("password", Credentials{Password: password})
-	client, err := dialSSH(ctx, e, method, nil)
+	client := new(sshPath)
+	err = client.dial(ctx, e, method, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client.Close()
-	_, err = dialSSH(ctx, e, ssh.Password("different"), nil)
+	client = new(sshPath)
+	defer client.Close()
+	err = client.dial(ctx, e, ssh.Password("different"), nil)
 	if !errors.Is(err, errAuth) {
 		t.Fatal(err)
 	}
@@ -242,7 +223,9 @@ func TestSSHTimeoutCancellation(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	_, err = dialSSH(ctx, Endpoint{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port}, nil, nil)
+	p := new(sshPath)
+	defer p.Close()
+	err = p.dial(ctx, Endpoint{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port}, nil, nil)
 	if err == nil {
 		t.Fatal("SSH handshake should time out")
 	}

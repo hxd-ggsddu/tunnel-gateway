@@ -39,7 +39,7 @@
       <form id="account">
        <div id="code-box">
         <label for="code">初始化码</label>
-        <input id="code" type="password" placeholder="安装输出中 #setup= 后的内容" autocomplete="one-time-code">
+        <input id="code" type="password" placeholder="粘贴首次设置链接或初始化码" autocomplete="one-time-code">
        </div>
        <label for="name">管理员账号</label>
        <input id="name" name="username" autocomplete="username" placeholder="输入账号" minlength="3" maxlength="32" required>
@@ -88,8 +88,8 @@
        <li><strong>选择入口和目标</strong><p>「网关 IP」是其他电脑要连接的 Linux 内网地址。「目标主机」由 SSH 服务器访问。目标服务在 SSH 服务器本机时，可用服务所监听的本机地址。访问另一台内网机器时，使用它的内网 IP 或域名。</p></li>
        <li><strong>限定来源并保存</strong><p>默认仅允许当前电脑的来源 IP。多人使用时，填写可信内网网段或多个 IP，用逗号分隔。隧道运行后，由其他电脑连接网关，仍需使用目标服务自己的账号和密码。</p></li>
       </ol>
-      <details open><summary>什么时候用整机同端口？</summary><p>例如网关是 10.80.0.20，目标是 10.81.0.11。用另一台授权电脑连接 10.80.0.20:3306 或 :6379 时，分别到达目标的 3306、6379。新开放的 TCP 服务也可按原端口使用。每个网关 IP 只能配置一个整机目标。此模式要求 Linux 已启用网关路由组件，且在其他电脑上验证。</p><p>整机会覆盖允许来源对该 IP 下所有未保留 TCP 端口的访问。请仅为可信设备授权，并确保 SSH 账号可转发的目标范围符合预期。22、管理端口、18081、检测到的本机 TCP 服务以及手动保留端口不参与映射。在 Linux 上新增服务前请先手动保留它的端口。</p></details>
-      <details><summary>什么时候用单端口映射？</summary><p>只需共享指定服务或多台主机端口相同时，选择「单端口映射」。可把网关 33306 转发到目标 3306。同一 IP 已用于整机模式时，先把 33306 加入整机隧道的「额外保留端口」并保存，再新建单端口映射。</p></details>
+      <details><summary>如何通过上级跳板机访问内网？</summary><p>先保存并测试可直连的跳板机。再新增内网 SSH 服务器，选择这台「上级跳板机」，填写从跳板机访问的 SSH 地址和端口。用户名、凭据和指纹都属于内网服务器。</p><p>如果内网服务器已将自身 SSH 反向转发到跳板机的 <code>127.0.0.1:42222</code>，请填这个地址和端口。保持反向隧道在线，跳板机无需对公网开放 42222。保存后点「测试」，再将业务隧道的 SSH 服务器切换到内网服务器。网关会直接建立多级连接，无需另建本地转发端口。</p></details>
+      <details open><summary>如何映射一个 TCP 端口？</summary><p>选择 SSH 服务器、网关 IP 和一个空闲的监听端口，再填目标主机、目标端口及允许来源。例如，映射 <code>10.80.0.20:33306</code> 到 <code>10.81.0.11:3306</code> 后，授权电脑可通过网关的 33306 端口连接数据库。其他目标端口需另行添加。</p></details>
       <details><summary>怎样一次添加多台主机的指定端口？</summary><p>保存 SSH 服务器后，进入「隧道管理 → 批量映射」。每行粘贴一个网关入口和一个目标地址，例如 <code>10.80.0.20:13306 10.81.0.11:3306</code>。左列也可只填端口，此时请先选择网关 IP。填入实际授权电脑的 IP，点击「检查映射」，核对后再保存。每条映射都能单独编辑、启停和删除。</p><p>管理地址为 127.0.0.1 时，业务入口仍可使用网关内网 IP。网关只需能登录 SSH 服务器，目标主机的指定 TCP 端口必须从 SSH 服务器可达，并且 SSH 账号有转发权限。</p></details>
       <details><summary>页面显示运行中，业务仍然连接失败</summary><p>运行中表示 SSH 与入口已就绪，目标服务会在客户端连接时按需访问。检查来源网段、主机防火墙、目标服务监听地址和 SSH 转发权限。SSH 只加密网关到 SSH 服务器这一段，敏感业务应启用端到端 TLS。原有连接在 SSH 断开后需要客户端重新建立。</p></details>
      </section>
@@ -101,7 +101,9 @@
    <form id="server-form">
     <div class="dialog-top"><div class="mark" data-icon="server"></div><h1 id="server-title">新增 SSH 服务器</h1><button type="button" class="icon" data-close aria-label="关闭"><span data-icon="x"></span></button></div>
     <div class="fields">
-     <div class="full"><label for="s-name">服务器名称</label><input id="s-name" name="name" autofocus required maxlength="64" placeholder="例如 生产跳板机"></div>
+     <div><label for="s-name">服务器名称</label><input id="s-name" name="name" autofocus required maxlength="64" placeholder="例如 内网服务器"></div>
+     <div><label for="s-jump">上级跳板机</label><select id="s-jump" name="jumpServerId" aria-describedby="jump-note"></select></div>
+     <p class="full" id="jump-note" role="status" hidden></p>
      <div class="long"><label for="s-host">SSH 地址</label><input id="s-host" name="host" placeholder="IP 或域名" spellcheck="false" required></div>
      <div class="short"><label for="s-port">SSH 端口</label><input id="s-port" name="port" type="number" min="1" max="65535" value="22" required></div>
      <div><label for="s-user">SSH 用户名</label><input id="s-user" name="username" autocomplete="section-ssh username" required></div>
@@ -125,16 +127,11 @@
     <div class="fields">
      <div><label for="t-name">隧道名称</label><input id="t-name" autofocus name="name" placeholder="例如 生产库" required maxlength="64"></div>
      <div><label for="t-server">SSH 服务器</label><select id="t-server" name="serverId" required></select></div>
-     <fieldset class="full"><legend>转发方式</legend><div class="choices">
-      <label for="mode-host"><input type="radio" value="host" name="mode" id="mode-host" checked>整机同端口</label>
-      <label for="mode-single"><input type="radio" value="single" name="mode" id="mode-single">单端口映射</label>
-     </div><p class="hint" id="mode-note"></p></fieldset>
      <div><label for="t-ip">网关 IP</label><select id="t-ip" name="listenHost" required></select></div>
      <div><label for="t-target">目标主机</label><input id="t-target" name="targetHost" required placeholder="如 10.81.0.11 或域名" spellcheck="false"></div>
-     <div class="single"><label for="t-port">网关监听端口</label><input id="t-port" name="listenPort" type="number" min="1" max="65535" placeholder="33306"></div>
-     <div class="single"><label for="t-dest">目标端口</label><input id="t-dest" name="targetPort" type="number" min="1" max="65535" placeholder="3306"></div>
+     <div><label for="t-port">网关监听端口</label><input id="t-port" required name="listenPort" type="number" min="1" max="65535" placeholder="33306"></div>
+     <div><label for="t-dest">目标端口</label><input id="t-dest" required name="targetPort" type="number" min="1" max="65535" placeholder="3306"></div>
      <div class="full"><label for="t-sources">允许访问的电脑或网段</label><p class="hint" id="source-note">默认仅当前电脑。可填写 10.80.0.0/24 或多个内网 IP，用逗号分隔。</p><input id="t-sources" name="sources" required aria-describedby="source-note" spellcheck="false"></div>
-     <div class="full host-only"><label for="t-exclude">额外保留端口（可选）</label><input id="t-exclude" name="exclude" placeholder="例如 80,443,8080"><p class="hint">自动跳过 22、管理端口、18081 及检测到的本机服务。在此填入需要单独映射的网关端口。</p></div>
      <output id="preview" class="full"></output>
      <label for="t-enabled" class="check full"><input id="t-enabled" name="enabled" type="checkbox" checked>保存后启用，重启后自动恢复</label>
     </div>
